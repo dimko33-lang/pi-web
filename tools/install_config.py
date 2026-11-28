@@ -10,7 +10,7 @@ B='/srv/pi-workspaces/browser/rootfs'
 APP=B+'/opt/pi-web'
 DATA='/srv/pi-workspaces/nikita/rootfs/opt/pi-web/data'
 STATE='/var/lib/pi-web-installer'
-RELEASE='/opt/pi-web-release-0.14.3'
+RELEASE='/opt/pi-web-release-0.14.4'
 DEFAULTS=META/'reference-defaults.json'
 
 def domain_name(domain,ip):

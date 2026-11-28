@@ -2,7 +2,7 @@
 # Pages bootstrap for the fresh Ubuntu reference deployment. No rolling branch downloads.
 set -euo pipefail
 main() {
-  local version=v0.14.3 sha=7ff33ef56b018a3918960b44e70595ce108c21f57422db994d3cc90002b6a090 mode=${1:-install} tmp asset url
+  local version=v0.14.4 sha=1827084761b5b7bf3874999829cafe44743c8dcd65f7d15b9f321a00b75a42e5 mode=${1:-install} tmp asset url
   case "$mode" in install|--verify-only) ;; *) printf 'Usage: bash install.sh [--verify-only]\n' >&2; return 2;; esac
   if [[ $mode == install ]]; then
     [[ $(uname -s) == Linux && $(uname -m) == x86_64 && -r /etc/os-release ]] || { echo 'A fresh Ubuntu 24.04 x86-64 host is required. Nothing installed.' >&2; return 1; }
