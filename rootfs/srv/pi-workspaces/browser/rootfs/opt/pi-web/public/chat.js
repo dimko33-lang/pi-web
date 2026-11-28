@@ -181,7 +181,9 @@
   let rootBusy = false;
   let rootSaving = false;
 
+  let executionRefreshedAt=0;
   function applyExecutionState(d) {
+    executionRefreshedAt=Date.now();
     if (d.settings) {
       agentPrompt = d.settings.systemPrompt !== false;
       agentChar = String(d.settings.character || '');
@@ -374,7 +376,7 @@
       paintToggles();
     }
   }
-  setInterval(() => { if (!document.hidden) syncExecutionState(); }, 4000);
+  setInterval(() => { if (!document.hidden && !window.frameElement?.inert) syncExecutionState(); }, 4000);
   window.addEventListener('focus', syncExecutionState);
   new MutationObserver(() => {
     if (document.body.dataset.sending === '1') rootBusy = true;
@@ -1945,7 +1947,7 @@ function makeResizable(el, minW, minH, onDone, anchorBottomLeft = false) {
   const CONTEXT_DANGER_RATIO = 0.85;
   const CONTEXT_COLORS = { normal: '#52966b', warning: '#c4a348', danger: '#c65b5b', unknown: '#4a7196' };
   let usageTimer = null;
-  let usageRevision = 0;
+  let usageRevision = 0, usageRequestedAt=0;
   let lastUsage = null;
   function fmtTokens(n) {
     if (!n) return '0';
@@ -2031,18 +2033,20 @@ function makeResizable(el, minW, minH, onDone, anchorBottomLeft = false) {
     usageRevision++;
     renderUsage({ ...(lastUsage || {}), model, context: null, contextWindow: null, contextPercent: null });
   }
+  window.addEventListener('pi-screen-show',()=>{if(Date.now()-usageRequestedAt>4000)void loadUsage();if(Date.now()-executionRefreshedAt>4000)void syncExecutionState();});
   async function loadUsage() {
+    if(window.frameElement?.inert && lastUsage)return;
+    usageRequestedAt=Date.now();
     const revision = ++usageRevision;
     try {
       const r = await fetch('/api/chat/usage', { credentials: 'same-origin' });
       if (!r.ok) throw new Error('Usage unavailable');
       const usage = await r.json();
       if (revision === usageRevision) {
-        if (!usage || usage.ok === false) resetUsageContext(lastUsage?.model);
-        else renderUsage(usage);
+        if (usage && usage.ok !== false) renderUsage(usage);
       }
     } catch (e) {
-      if (revision === usageRevision) resetUsageContext(lastUsage?.model);
+      // Keep the last known figures on a transient refresh failure.
     }
   }
   function usageWatch(on) {

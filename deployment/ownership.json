@@ -1971,6 +1971,11 @@
       "mode": "0644",
       "user": "root",
       "group": "root"
+    },
+    "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/screen-host.js": {
+      "mode": "0644",
+      "user": "root",
+      "group": "root"
     }
   }
 }

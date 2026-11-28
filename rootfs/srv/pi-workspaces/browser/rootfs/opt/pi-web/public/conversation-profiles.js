@@ -20,7 +20,6 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
   const profileFields = editor => fields.concat(editor.item.kind === 'group' ? ['personOn', 'groupOn', 'backgroundOn'] : ['memory'], editor.item.kind === 'private' ? ['voicePreset'] : []);
   const status = document.querySelector('#status');
   const editors = new Map();
-  const settingsPicker = document.createElement('select');settingsPicker.setAttribute('aria-label','Profile settings');document.querySelector('#profiles').before(settingsPicker);settingsPicker.onchange=()=>selectProfile(settingsPicker.value,true);
   const metadataCache = new Map();
   let revision = 0, pending = false, syncing = false;
   let catalog = [], addressingNames = null;
@@ -64,8 +63,8 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     return [name, input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.valueAsNumber : input.value];
   }));
   const selectProfile = (id, push = false) => {
+    if (id === 'individual') id = [...editors.values()].find(editor => editor.item.label === 'Alexey Belykh')?.item.id;
     if (!editors.has(id)) id = editors.keys().next().value;
-    settingsPicker.value=id;
     if (!id) return;
     const salon=document.querySelector('#salon-link');if(salon)salon.href='/go/hub?chat='+encodeURIComponent(id);
     for (const [key, editor] of editors) {
@@ -74,8 +73,9 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       else editor.tab.removeAttribute('aria-current');
     }
     const url = new URL(location.href); url.searchParams.set('chat', id);
-    if (push) history.pushState(null, '', url);
-    else history.replaceState(null, '', url);
+    const host = window.frameElement && parent.piScreenHost;
+    if (host) { history.replaceState(null, '', url); host.profileUrl(window,url,push); }
+    else history[push?'pushState':'replaceState'](null,'',url);
   };
   const updateThinking = async (editor, selected) => {
     const generation = ++editor.metadataGeneration;
@@ -170,7 +170,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     };
     details.querySelector('[data-arm]').onclick = () => update('arm'); details.querySelector('[data-clear]').onclick = () => update('clear');
     details.ontoggle = () => { if (details.open) void update(); else { seq++; pre.textContent = ''; } };
-    setInterval(() => { if (details.open && !document.hidden && !section.hidden) void update(); else pre.textContent = ''; }, 2000);
+    setInterval(() => { if (details.open && !document.hidden && !window.frameElement?.inert && !section.hidden) void update(); else pre.textContent = ''; }, 2000);
   }
   function setDirty(editor, dirty) {
     if (editor.dirty === dirty) return;
@@ -222,7 +222,6 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       const label = model.label || model.name || model.id;
       form.elements.model.add(new Option(label, model.id));
     }
-    settingsPicker.add(new Option(item.label,item.id));
     const tab = document.createElement('a'); tab.className = 'nav-button'; tab.textContent = item.label;
     tab.href = '/profiles?chat=' + encodeURIComponent(item.id);
     tab.addEventListener('click', event => {
@@ -247,7 +246,9 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     editors.set(item.id, editor);
     return editor;
   }
+  let profileRefreshedAt=0;
   function apply(data) {
+    profileRefreshedAt=Date.now();
     if (data.revision < revision) return;
     revision = data.revision;
     addressingNames = Array.isArray(data.addressingNames) ? data.addressingNames : null;
@@ -285,7 +286,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     }
   }
   async function sync() {
-    if (pending || syncing || document.hidden) return;
+    if (pending || syncing || document.hidden || window.frameElement?.inert) return;
     syncing = true;
     try { const data = await request(endpoint); if (!pending) { apply(data); message(status, ''); } }
     catch (error) { message(status, error.message, true); }
@@ -295,6 +296,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     try {
       const [data, models] = await Promise.all([request(endpoint), request('/api/chat/models')]);
       catalog = models.models; apply(data); message(status, data.profiles.length ? '' : 'No conversations registered.');
+      window.addEventListener('pi-screen-show',()=>{ if(Date.now()-profileRefreshedAt>4500)void sync(); });
       setInterval(() => { void sync(); }, 5000);
       document.addEventListener('visibilitychange', () => { if (!document.hidden) void sync(); });
     } catch (error) { message(status, error.message, true); }

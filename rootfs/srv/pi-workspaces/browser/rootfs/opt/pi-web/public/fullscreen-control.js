@@ -1,7 +1,8 @@
 // The black chat and profile settings use the same native fullscreen behavior.
 export function initFullscreenControl(button, { onUnavailable = () => {} } = {}) {
   if (!button) return;
-  const active = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  const owner = window.frameElement && parent.piScreenHost ? parent.document : document;
+  const active = () => Boolean(owner.fullscreenElement || owner.webkitFullscreenElement);
   const paint = () => {
     const enabled = active();
     document.body.classList.toggle('is-fullscreen', enabled);
@@ -14,8 +15,8 @@ export function initFullscreenControl(button, { onUnavailable = () => {} } = {})
     if (pending) return;
     pending = true;
     try {
-      const target = active() ? document : document.documentElement;
-      const method = active() ? document.exitFullscreen || document.webkitExitFullscreen
+      const target = active() ? owner : owner.documentElement;
+      const method = active() ? owner.exitFullscreen || owner.webkitExitFullscreen
         : target.requestFullscreen || target.webkitRequestFullscreen;
       if (!method) { onUnavailable(); return; }
       await method.call(target);
@@ -24,7 +25,7 @@ export function initFullscreenControl(button, { onUnavailable = () => {} } = {})
       onUnavailable();
     } finally { pending = false; paint(); }
   });
-  document.addEventListener('fullscreenchange', paint);
-  document.addEventListener('webkitfullscreenchange', paint);
+  owner.addEventListener('fullscreenchange', paint);
+  owner.addEventListener('webkitfullscreenchange', paint);
   paint();
 }

@@ -99,6 +99,11 @@ export async function verifyPassword(req, password) {
   return ok;
 }
 
+// Public continuity marker only; never accepted as an authentication credential.
+export function screenEpoch(sid) { return crypto.createHash('sha256').update('screen-epoch:'+sid).digest('hex').slice(0,32); }
+export function markScreenSession(res,sid) {
+  res.cookie('__Host-pi-view',screenEpoch(sid),{secure:true,sameSite:'strict',path:'/'});
+}
 export function createSession(res) {
   const sid = crypto.randomBytes(24).toString('hex');
   sessions.set(sid, Date.now() + SESSION_TTL_MS);
@@ -113,6 +118,7 @@ export function createSession(res) {
     maxAge: SESSION_TTL_MS,
     path: '/'
   });
+  if (secure) markScreenSession(res,sid);
   return sid;
 }
 
@@ -130,6 +136,7 @@ export function destroySession(req, res) {
   const sid = req.cookies?.cl_sid;
   if (sid) { sessions.delete(sid); saveSessions(); }
   res.clearCookie('cl_sid', { path: '/' });
+  res.clearCookie('__Host-pi-view',{secure:true,sameSite:'strict',path:'/'});
 }
 
 /* AUTH MIDDLEWARE: currently a pass-through, NOT an authorization boundary.

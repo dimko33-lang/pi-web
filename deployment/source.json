@@ -64,7 +64,7 @@
     "etc/nginx/snippets/nikita-public-site.conf": {
       "source": "adapted",
       "mode": "0644",
-      "sha256": "16f2974447e49517c28f6868f3885b6a7956fefc5ab518b18f847c05cb70b6cd"
+      "sha256": "2f142cfcb40c3b74e8032891d1765dd3cedc17b334f0530dd96d6fac1c960ec8"
     },
     "etc/nginx/snippets/pi-nikita-site-entry.conf": {
       "mode": "0644",
@@ -397,9 +397,9 @@
       "source": "exact"
     },
     "opt/nikita-web/web_worker.py": {
+      "source": "reference",
       "mode": "0644",
-      "sha256": "ed747133619b38d3a5bb173fc18ef8f9440c06599f428757efa7a747322ac3b9",
-      "source": "exact"
+      "sha256": "6c73f294160f548b8bd244419dffd1798d74ecac491795be0a4b16432c9c162b"
     },
     "opt/pi-web-heygen-@@INSTANCE@@/circle_match.py": {
       "mode": "0644",
@@ -429,7 +429,7 @@
     "opt/workspace-branding/nikita.js": {
       "source": "adapted",
       "mode": "0644",
-      "sha256": "71639a27662453359dbe6d39f8b6d0c492f81a5b5234eedcca03be198f973d6c"
+      "sha256": "99b093c3f2d77f6fbb83a252de23c475ebc7ca66548c8173f31b0fccdf22bf95"
     },
     "srv/pi-workspaces/browser/rootfs/opt/ENVIRONMENT.md": {
       "mode": "0644",
@@ -512,9 +512,9 @@
       "source": "adapted"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/chat.js": {
+      "source": "reference",
       "mode": "0644",
-      "sha256": "86e3f58e7da17270f1581124fa9d933a88be8a71d39dffc83e9a0bf7a5a7a0e6",
-      "source": "exact"
+      "sha256": "ad32a9d31338b3897e488976712a18690d2fedf85e70f18f827c2823bb60a96c"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/conversation-profiles.css": {
       "mode": "0640",
@@ -529,7 +529,7 @@
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/conversation-profiles.js": {
       "source": "reference",
       "mode": "0644",
-      "sha256": "1316220d45ac68a0fe5f7edbc07f46eeebb85cf30046beb24c0f96bae75b997b"
+      "sha256": "92870c97d3598536acf8f392b9b5a34fd7ca8096cb2d69cc0b7d3031f1228df7"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/favicon.svg": {
       "mode": "0644",
@@ -552,9 +552,9 @@
       "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/fullscreen-control.js": {
-      "mode": "0640",
-      "sha256": "450d4b9c460f70f03159fdd6ebc30a2ba248dfa80c01cf97cf9f451dcc8529b8",
-      "source": "exact"
+      "source": "reference",
+      "mode": "0644",
+      "sha256": "5a142f3a6fc29de06cd48937d6e49ea6e20e2ff8f8e473f95fb3998bd3327e44"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/interactive-cards.css": {
       "mode": "0644",
@@ -737,9 +737,9 @@
       "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/auth.ts": {
+      "source": "reference",
       "mode": "0644",
-      "sha256": "cda7859c7756f67bb6455b1376616b61f36b94936ca5ee0b1c3cdb626de21ce6",
-      "source": "exact"
+      "sha256": "7d539bfa6219432f621c40c6e43b07395b5b09b9113a13ef90dafb50c2b2ea09"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/chat-images.ts": {
       "mode": "0644",
@@ -807,9 +807,9 @@
       "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/main.ts": {
+      "source": "adapted",
       "mode": "0644",
-      "sha256": "889983c884b70ffdd3939cb08142fe57a0d02da638507072739ad4b0f1d6d46a",
-      "source": "adapted"
+      "sha256": "3ee1171ea95ba545d4a6aa6899a99bb466a46990942a93a839b41bd500258265"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/message-deletion.ts": {
       "mode": "0644",
@@ -1409,7 +1409,7 @@
     "var/www/nikita-site/app.js": {
       "source": "adapted",
       "mode": "0644",
-      "sha256": "8108a79ddae7e4b0eda23f7fceab7e030ddcc8c7cc897e225eab94a2dd56e639"
+      "sha256": "e4244ac589d0a0c2ec9fbbd040b3586475585e5f03bc180419b0fa8c489ce148"
     },
     "var/www/nikita-site/index.html": {
       "source": "adapted",
@@ -1584,7 +1584,7 @@
     "usr/local/lib/nikita-history-view.py": {
       "source": "reference",
       "mode": "0644",
-      "sha256": "65771947e93454e262ff2f4b818b4ed31fe55cf588646e515b5a83f2937e6536"
+      "sha256": "5482336dcc9c8f7d4aa45851e7662e8beafda814c106df0808f6d2821e6b8493"
     },
     "etc/systemd/system/nikita-history-view.socket": {
       "source": "reference",
@@ -1595,6 +1595,11 @@
       "source": "reference",
       "mode": "0644",
       "sha256": "10bf324c4ec0cb4408cf0a8391a414b38e92195e9b8dcfdcad3573e15d8d8ff7"
+    },
+    "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/screen-host.js": {
+      "source": "reference",
+      "mode": "0644",
+      "sha256": "49cd13091a61741510fe4d922ac3a54363f66a10f6f4f64f85ebb6885102f1c0"
     }
   },
   "links": {

@@ -14,7 +14,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
-  checkRateLimit,
+  checkRateLimit, screenEpoch, markScreenSession,
   verifyPassword,
   createSession,
   destroySession,
@@ -621,10 +621,21 @@ app.use('/api/conversation-profiles', requireAuth, createConversationProfiles({
       memoryEpoch: saved.memoryEpoch || 'initial', memoryResetAt: saved.memoryResetAt || 0 };
   }
 }));
-app.get('/profiles', requireAuth, (_req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  res.sendFile(path.join(PUBLIC, 'conversation-profiles.html'));
-});
+// Each native document still passes the original owner gate. Only top-level browser
+// navigations use the two-screen host; readers, embedded clients and APIs stay native.
+function ownerScreen(req,res,file,screen){
+  res.setHeader('Cache-Control','no-store');
+  const sid=req.cookies?.cl_sid;
+  if(req.get('sec-fetch-dest')!=='document'||!sid||!isAuthenticated(req)||!(req.secure||req.get('x-forwarded-proto')==='https')||Object.keys(req.query).some(k=>screen!=='profiles'||k!=='chat'))return res.sendFile(path.join(PUBLIC,file));
+  const profile=screen==='profiles'&&typeof req.query.chat==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(req.query.chat)?'?chat='+encodeURIComponent(req.query.chat):'';
+  const src=screen==='chat'?'/':'/profiles'+profile;
+  markScreenSession(res,sid);
+  res.setHeader('Content-Security-Policy',"frame-src 'self'; frame-ancestors 'none'; script-src 'self'; base-uri 'none'; object-src 'none'");
+  res.setHeader('Vary','Sec-Fetch-Dest');
+  return res.type('html').send(`<!doctype html><html data-epoch="${screenEpoch(sid)}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nikita</title><link rel="icon" href="/favicon.svg"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:${req.cookies?.reader_theme==='light'?'#faf9f6':'#141414'}}iframe{position:fixed;inset:0;width:100%;height:100%;border:0}iframe[inert]{visibility:hidden;pointer-events:none}</style><script src="/screen-host.js" defer></script><body><iframe id="initial-screen" title="${screen}" allowfullscreen src="${src}"></iframe></body></html>`);
+}
+app.get('/api/screen-session',(req,res)=>{res.setHeader('Cache-Control','no-store');if(!isAuthenticated(req)||!req.cookies?.cl_sid)return res.sendStatus(401);res.setHeader('X-Pi-Screen-Epoch',screenEpoch(req.cookies.cl_sid));return res.status(204).end();});
+app.get('/profiles', requireAuth, (req,res)=>ownerScreen(req,res,'conversation-profiles.html','profiles'));
 
 app.get('/api/settings', requireAuth, (req, res) => {
   const saved = readSettings();
@@ -846,6 +857,6 @@ app.use(express.static(PUBLIC, { index: false, etag: false, lastModified: false 
 app.get('/', (req, res) => {
   if (!isAuthenticated(req)) return res.status(401).send('Authentication required');
   res.setHeader('Cache-Control', 'no-store');
-  res.sendFile(path.join(PUBLIC, 'chat.html'));
+  return ownerScreen(req,res,'chat.html','chat');
 });
 app.listen(PORT, '127.0.0.1', () => console.log(`Pi Chat on http://127.0.0.1:${PORT}/`));
