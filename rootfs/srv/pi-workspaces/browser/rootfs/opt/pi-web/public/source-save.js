@@ -12,7 +12,7 @@
   function mount() {
     const usage = document.getElementById('chatUsage');
     const model = usage?.querySelector('.us-model');
-    if (usage && link.parentNode !== usage) usage.insertBefore(link, model || usage.firstChild);
+    if (model && link.parentNode !== usage) usage.insertBefore(link, model);
   }
   new MutationObserver(mount).observe(document.body, { childList: true, subtree: true });
   mount();
