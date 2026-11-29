@@ -399,7 +399,7 @@
     "opt/nikita-web/web_worker.py": {
       "source": "reference",
       "mode": "0644",
-      "sha256": "6c73f294160f548b8bd244419dffd1798d74ecac491795be0a4b16432c9c162b"
+      "sha256": "3cc903cfd0301916017d4f6420a8feb2e8de2b4f64223f258603cd4b9777ffb8"
     },
     "opt/pi-web-heygen-@@INSTANCE@@/circle_match.py": {
       "mode": "0644",
@@ -1548,7 +1548,7 @@
     },
     "var/www/pi-web-card/home.html": {
       "mode": "0644",
-      "sha256": "61dacdf54ab925239b5c94ea00977c4eace71286018cb208b97c3f2bbb35ad82",
+      "sha256": "b32479206bddd41f4c3c4a35417896fa03b74bf85f4060b84c868298ff0b7bcd",
       "source": "adapted"
     },
     "var/www/pi-web-card/pi-web-card-c83fed50.png": {

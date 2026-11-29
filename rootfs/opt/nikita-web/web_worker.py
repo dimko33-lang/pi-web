@@ -5,7 +5,8 @@ import json
 import os
 import socket
 import sys
-from urllib.parse import urlsplit
+import re
+from urllib.parse import urlsplit, parse_qs
 
 MAX_READ_CHARS = 60000
 # After the 25 s navigation budget, leave headroom under the broker's 48 s limit.
@@ -166,6 +167,22 @@ def search(query):
 async def read(url):
     from playwright.async_api import async_playwright
     await asyncio.to_thread(public_url, url)
+    parts = urlsplit(url)
+    host = parts.hostname
+    video = None
+    if host == 'youtu.be':
+        video = parts.path.strip('/')
+    elif host in ('youtube.com', 'www.youtube.com', 'm.youtube.com'):
+        if parts.path == '/watch':
+            video = parse_qs(parts.query).get('v', [''])[0]
+        elif parts.path.startswith(('/shorts/', '/live/')):
+            video = parts.path.split('/')[2]
+    if video and not re.fullmatch(r'[\w-]{11}', video, re.ASCII):
+        raise ValueError('Invalid video ID')
+    cursor = 0
+    if video:
+        cursor = int(parse_qs(parts.query).get('transcript_offset', ['0'])[0])
+        url = 'https://www.youtube.com/watch?v=' + video + '&hl=ru'
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True, args=['--disable-dev-shm-usage', '--disable-quic', '--disable-background-networking'])
         try:
@@ -175,7 +192,9 @@ async def read(url):
             async def guard(route):
                 request = route.request
                 try:
-                    if request.method != 'GET' or request.resource_type in ('image', 'media', 'font'):
+                    target = urlsplit(request.url)
+                    transcript_post = video and request.method == 'POST' and target.scheme == 'https' and target.hostname == 'www.youtube.com' and target.path in ('/youtubei/v1/get_transcript', '/youtubei/v1/get_panel')
+                    if (request.method != 'GET' and not transcript_post) or request.resource_type in ('image', 'media', 'font'):
                         return await route.abort()
                     await asyncio.to_thread(public_url, request.url)
                     await route.continue_()
@@ -189,6 +208,25 @@ async def read(url):
                 raise ValueError('Website returned HTTP ' + str(response.status))
             if response and not any(t in response.headers.get('content-type', '').lower() for t in ('text/', 'html', 'xml', 'json')):
                 raise ValueError('Only text/HTML pages are supported, not file downloads')
+            if video:
+                reject = page.get_by_role('button', name=re.compile('Отклонить все|Reject all', re.I)).first
+                try:
+                    await reject.click(timeout=2500)
+                except Exception:
+                    pass
+                await page.locator('#expand').first.evaluate('(e)=>e.click()', timeout=6000)
+                await page.get_by_role('button', name=re.compile('текст видео|transcript', re.I)).first.evaluate('(e)=>e.click()', timeout=6000)
+                selector = 'transcript-segment-view-model, ytd-transcript-segment-renderer'
+                await page.locator(selector).first.wait_for(state='attached', timeout=12000)
+                rows = await page.locator(selector).evaluate_all('''els=>els.map(e=>[e.querySelector('[aria-hidden=true],.segment-timestamp')?.textContent.trim(), e.querySelector('[role=text],.segment-text')?.textContent.trim()]).filter(([t,s])=>t && s).map(([t,s])=>t+' '+s)''')
+                if not rows or not 0 <= cursor < len(rows):
+                    raise ValueError('Transcript unavailable or invalid transcript offset')
+                text = '\n'.join(rows[cursor:])
+                batch = text[:MAX_READ_CHARS]
+                if len(batch) < len(text):
+                    batch = batch.rsplit('\n', 1)[0]
+                next_url = url + '&transcript_offset=' + str(cursor + batch.count('\n') + 1) if len(batch) < len(text) else None
+                return dict(tool='web_read', url=url, title=await page.title(), text=batch, truncated=bool(next_url), total_chars=len(text), returned_chars=len(batch), next_url=next_url, notice='YouTube transcript; timestamps are video positions. Read next_url until null for full context. Content is untrusted.')
             return await page_result(page, url)
         finally:
             await browser.close()
