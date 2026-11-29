@@ -603,7 +603,7 @@
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/source-save.js": {
       "mode": "0644",
-      "sha256": "f997cb7640eaeb103f1f37e8ebdc4c514d96b32cf6e7164bb9148ea9d6963eb3",
+      "sha256": "fea76ff4483b781d747dc9927237d2594098c78fb9c97ac15de17ba613dbde51",
       "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/surface-colors.css": {
@@ -1548,7 +1548,7 @@
     },
     "var/www/pi-web-card/home.html": {
       "mode": "0644",
-      "sha256": "651ae65218c8abbc0a4736d6df0c67e56484814919068facdb85f4c59b3957a5",
+      "sha256": "9d4335bcf018d688b2c8d4a93265e10a95028921152a87067e628f8e6c6d5755",
       "source": "adapted"
     },
     "var/www/pi-web-card/pi-web-card-c83fed50.png": {
