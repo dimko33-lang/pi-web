@@ -1548,7 +1548,7 @@
     },
     "var/www/pi-web-card/home.html": {
       "mode": "0644",
-      "sha256": "15ed6957e4ff5bf3222d6218ff05be21e6e5fd30501f14349c73762294b8a1bf",
+      "sha256": "651ae65218c8abbc0a4736d6df0c67e56484814919068facdb85f4c59b3957a5",
       "source": "adapted"
     },
     "var/www/pi-web-card/pi-web-card-c83fed50.png": {
