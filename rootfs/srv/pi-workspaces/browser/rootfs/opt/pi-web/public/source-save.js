@@ -9,6 +9,26 @@
   link.href = '/api/project/download/source';
   link.download = '';
   link.style.textDecoration = 'none';
+  const marker = 'pi_save_ready';
+  const clearMarker = () => { document.cookie = `${marker}=; Path=/; Max-Age=0; Secure; SameSite=Strict`; };
+  let pending = false;
+  link.addEventListener('click', event => {
+    if (pending) { event.preventDefault(); return; }
+    clearMarker();
+    pending = true;
+    link.textContent = 'Saving…';
+    link.setAttribute('aria-disabled', 'true');
+    const deadline = Date.now() + 310000;
+    const poll = setInterval(() => {
+      const ready = document.cookie.split('; ').includes(`${marker}=1`);
+      if (!ready && Date.now() < deadline) return;
+      clearInterval(poll);
+      pending = false;
+      link.textContent = 'Save';
+      link.removeAttribute('aria-disabled');
+      if (!ready) window.PiWebNotice?.show('Download not confirmed. Check your browser downloads.');
+    }, 400);
+  });
   function mount() {
     const usage = document.getElementById('chatUsage');
     const model = usage?.querySelector('.us-model');

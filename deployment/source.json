@@ -603,7 +603,7 @@
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/source-save.js": {
       "mode": "0644",
-      "sha256": "89eba396c49d4d618b9e0e62265a56d3b51b957b4f5217d667a403d39e3dd297",
+      "sha256": "75f2cd19105d35d4206e4bcf3c267f537d56efbe3dbe0112fbad470bf7d96017",
       "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/surface-colors.css": {
@@ -1213,7 +1213,7 @@
     },
     "usr/local/lib/nikita-home-save.py": {
       "mode": "0644",
-      "sha256": "f49877fd8f7da1911a3c1e06b29cc042500407b31b783841d9e188f31016d961",
+      "sha256": "a5d7d70d577a10be1dad4a93d329125a8c03ab48f317726adacc61dc10bf1a74",
       "source": "adapted"
     },
     "usr/local/lib/nikita-project-deps.py": {
@@ -1548,7 +1548,7 @@
     },
     "var/www/pi-web-card/home.html": {
       "mode": "0644",
-      "sha256": "ada4c29a1c8d930df838adb6d98176350a1760a670f664e54106aac815d0b7a4",
+      "sha256": "61dacdf54ab925239b5c94ea00977c4eace71286018cb208b97c3f2bbb35ad82",
       "source": "adapted"
     },
     "var/www/pi-web-card/pi-web-card-c83fed50.png": {
