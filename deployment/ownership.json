@@ -1976,6 +1976,11 @@
       "mode": "0644",
       "user": "root",
       "group": "root"
+    },
+    "etc/nginx/conf.d/nikita-history-resume.conf": {
+      "user": "root",
+      "group": "root",
+      "mode": "0644"
     }
   }
 }

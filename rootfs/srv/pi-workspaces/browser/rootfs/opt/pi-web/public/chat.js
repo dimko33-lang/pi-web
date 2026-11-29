@@ -1384,17 +1384,7 @@ function makeResizable(el, minW, minH, onDone, anchorBottomLeft = false) {
   }
 
   /* Theme state. */
-  function applyTheme(mode){
-    const dark = mode === 'dark';
-    document.documentElement.style.setProperty('--_dummy', '0');   // trigger
-    document.documentElement.classList.toggle('pre-light', !dark);
-    try { localStorage.setItem('pi-web.theme', mode); } catch (e) {}
-    
-  }
-  // New browsers default to dark.
-  let themeMode = 'dark';
-  try { themeMode = localStorage.getItem('pi-web.theme') || 'dark'; } catch (e) {}
-  applyTheme(themeMode);
+  document.documentElement.classList.add('dark');
 
   /* Interface language state. */
   // New browsers default to English.

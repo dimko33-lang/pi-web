@@ -2,7 +2,7 @@
 
 Use a **fresh** Ubuntu Server 24.04 x86-64 system with systemd, at least two vCPUs, 18 GiB free and inbound TCP 80/443. Take a machine snapshot first. This release is not an in-place upgrade or a project deletion tool. It refuses an installation owned by another release. To roll back, keep new private data separately and restore the machine snapshot; do not install an older kit over this one.
 
-**Unpublished review.** The public card still serves v0.14.2, not this candidate. For an explicitly approved private test, verify the supplied archive checksum, extract it into a new directory and run `sudo python3 -B tools/ubuntu_install.py` from the extracted top directory. See [scope of this review](reference-review.md).
+**Snapshot vs. release.** The public installer pins a release archive, not the tip of `main`. The new-install defaults in this snapshot leave the browser instructions, Telegram role files, custom prompts and response styles empty. The editors and access controls remain available; existing installations and private backups are not modified. For an explicitly approved private test, verify the supplied archive checksum, extract it into a new directory and run `sudo python3 -B tools/ubuntu_install.py` from the extracted top directory. See [scope of this review](reference-review.md).
 
 The review candidate installs Node 22.23.4 and Pi 1.7.0 from the release's runtime lock, not from npm's `latest` tag. The installer's version check must match `deployment/platform.json`.
 

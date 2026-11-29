@@ -46,7 +46,9 @@ def actual(tree,cfg,seed,tmp):
                 expected=defaults['profiles'][e['id']]
                 assert all(e['settings'][k]==expected[k] for k in expected if '@@' not in str(expected[k]))
             assert all(e['chatId'] is None for e in profiles) and profiles[-1]['settings']['voicePreset']=='charon-elder'
-            assert (tree/B[1:]/'etc/browser-system.txt').read_text()==(tree/TG[1:]/'working-rules.md').read_text()!=''
+            assert (tree/B[1:]/'etc/browser-system.txt').read_text()==''
+            assert all((tree/TG[1:]/name).read_text()=='' for name in defaults['roleFiles'])
+            assert all(not any(e['settings'].get(k) for k in ('basePrompt','customPrompt','character','tail')) for e in profiles)
             assert http(p,'/profiles',cookie)[0]==200;assert http(p,'/api/conversation-profiles')[0]==401
             print('Real panel + site-entry: fresh link, native secure cookie, protected UI, ten independent unbound profiles and original values verified. No Telegram or provider contact.')
         finally:
@@ -79,7 +81,8 @@ def main():
         tmp=Path(d);tree=tmp/'image';stage(mf,v,tree)
         for p,(text,_,_,_) in seed.items():
             dst=tree/p[1:];assert not dst.exists(),p;dst.parent.mkdir(parents=True,exist_ok=True);dst.write_text(text)
-        assert (tree/APP[1:]/'models.json').is_file() and (tree/APP[1:]/'server/pi-context-reader.mjs').is_file();assert json.loads((tree/DATA[1:]/'settings.json').read_bytes())['character']
+        assert (tree/APP[1:]/'models.json').is_file() and (tree/APP[1:]/'server/pi-context-reader.mjs').is_file()
+        assert json.loads((tree/DATA[1:]/'settings.json').read_bytes())['character']==''
         # A Telegram handle is not a JavaScript identifier. Check rendered browser code, not just HTML status.
         public=tree/APP[1:]/'public'
         for name in ('chat.js','chat-images.js'):

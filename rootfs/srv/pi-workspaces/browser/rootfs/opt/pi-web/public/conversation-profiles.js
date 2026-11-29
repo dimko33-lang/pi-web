@@ -66,7 +66,10 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     if (id === 'individual') id = [...editors.values()].find(editor => editor.item.label === 'Alexey Belykh')?.item.id;
     if (!editors.has(id)) id = editors.keys().next().value;
     if (!id) return;
-    const salon=document.querySelector('#salon-link');if(salon)salon.href='/go/hub?chat='+encodeURIComponent(id);
+    const salon=document.querySelector('#salon-link');
+    const historyKey=/^dm_\d+$/.test(id)?'individual':id;
+    const canResume=/^(piwep|curvelab|arri|lightcone|lake|owner_dm|guest_dm|individual|salon_nikita|moisimeiz)$/.test(historyKey);
+    if(salon)salon.href=canResume?'https://@@SITE_HOST@@/nikita/'+historyKey+'/?resume=1':'/go/hub?chat='+encodeURIComponent(id);
     for (const [key, editor] of editors) {
       editor.section.hidden = key !== id;
       if (key === id) editor.tab.setAttribute('aria-current', 'page');

@@ -1,6 +1,6 @@
 <!DOCTYPE html>
-<html lang="en">
-<head>
+<html lang="en" data-theme="dark" style="color-scheme:dark;background:#141414">
+<head><meta name="theme-color" content="#141414"><meta name="color-scheme" content="dark">
 
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -27,12 +27,8 @@
 <script>
 /* BOOT APPEARANCE: apply theme/language before paint to avoid a visible flash. */
 (function(){
-  var dark = true;
-  try { dark = (localStorage.getItem('pi-web.theme') || 'dark') === 'dark'; } catch (e) {}
-  /* Text and panel colors depend on the dark class, not only the background. */
-  document.documentElement.classList.toggle('dark', dark);
-  if (!dark) document.documentElement.classList.add('pre-light');
-  document.documentElement.style.background = dark ? '#16191e' : '#f0f2f5';
+  document.documentElement.classList.add('dark');
+  document.documentElement.style.background='#16191e';
   try { window.__piWebBootLang = localStorage.getItem('pi-web.lang') || 'en'; } catch (e) { window.__piWebBootLang = 'en'; }
   document.documentElement.lang = window.__piWebBootLang;
 })();
