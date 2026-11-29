@@ -29,6 +29,17 @@ export default function (pi: ExtensionAPI) {
       } catch { /* Inspection is optional. Never change or block the provider request. */ }
     });
   }
+  if (process.env.NIKITA_ROLE === 'lightcone') {
+    pi.on('session_start', async (_event, ctx) => {
+      const model = ctx.model;
+      if (model?.provider !== 'openai' || model.api !== 'openai-responses') return;
+      const thinking = pi.getThinkingLevel();
+      const sampling = model.samplingParams ?? {};
+      const text = typeof sampling.text === 'object' && sampling.text !== null ? sampling.text : {};
+      await pi.setModel({ ...model, samplingParams: { ...sampling, text: { ...text, verbosity: 'high' } } });
+      if (pi.getThinkingLevel() !== thinking) pi.setThinkingLevel(thinking);
+    });
+  }
   const systemFile = process.env.NIKITA_SYSTEM_FILE;
   const systemText = systemFile === undefined ? undefined : readFileSync(systemFile, 'utf8');
   pi.on('before_agent_start', event => {

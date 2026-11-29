@@ -17,7 +17,9 @@ def audio_format(message):
     mime=(getattr(file,'mime_type','') or '').lower().split(';')[0].strip()
     formats={'audio/ogg':'ogg','application/ogg':'ogg','audio/opus':'ogg','audio/mpeg':'mp3','audio/mp3':'mp3','audio/wav':'wav','audio/wave':'wav','audio/x-wav':'wav'}
     if mime in formats:return formats[mime]
-    if mime not in ('','application/octet-stream'):return None
+    # Saved Telegram voice notes can be sent as documents with non-audio MIME.
+    if mime in ('audio/x-ogg','application/x-ogg'):return 'ogg'
+    if mime not in ('','application/octet-stream') and Path(getattr(file,'name','') or '').suffix.lower() not in ('.ogg','.oga','.opus'):return None
     return {'.ogg':'ogg','.oga':'ogg','.opus':'ogg','.mp3':'mp3','.wav':'wav'}.get(Path(getattr(file,'name','') or '').suffix.lower())
 
 
@@ -40,6 +42,9 @@ async def recognize(message,download):
                     await asyncio.wait_for(download(message,file=sink),max(45,min(3600,45+size//131072)))
                     if sink.count!=size:raise ValueError('Incomplete Telegram download')
                     source.flush();source.seek(0)
+                    if audio_format(message)=='ogg':
+                        if source.read(4)!=b'OggS':raise VoiceError('Файл не содержит ожидаемого заголовка OGG.')
+                        source.seek(0)
                     r,w=os.pipe()
                     try:
                         recog=await asyncio.create_subprocess_exec(sys.executable,'-I','-B',str(ROOT/'voice_recognize.py'),stdin=r,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,env=env);children.append(recog)

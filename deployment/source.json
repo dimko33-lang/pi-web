@@ -943,7 +943,7 @@
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/agent_tools.ts": {
       "mode": "0600",
-      "sha256": "af55da614982911e5abd62c44adf7b08980b80b6ba127bedfdc64741ae58eaf7",
+      "sha256": "e451ccf3961166e960b21e8f673828c722e7f3515c136d49a41453b3d6ab975d",
       "source": "adapted"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/approval_state.py": {
@@ -1183,7 +1183,7 @@
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/typing_client.py": {
       "mode": "0600",
-      "sha256": "be478a50e7f81a86f86eb5d5b9cffd99405102489307a640af801e0f0862df0a",
+      "sha256": "8b70751fe0ea7b9b48ebc674ae736e1e2c5ec729cdfa2311ada70c03d2c413a8",
       "source": "adapted"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/voice_assets.py": {
@@ -1193,7 +1193,7 @@
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/voice_notes.py": {
       "mode": "0644",
-      "sha256": "97e797dd1055333bb9b5cfcb44e4ffbe266bd2e7ccda5a191448784099c680ed",
+      "sha256": "b323dafda3b1b1cce19c37e7771f1bb364d833acc7a2a6ca2845edea1f369924",
       "source": "exact"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/voice_recognize.py": {
