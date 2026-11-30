@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { rootAvailable, rootEnabled, currentRootMode, setRootMode } from './execution.ts';
+import { createConnection as accountSocket } from 'node:net';
 import { createChatLive } from './chat-live.ts';
 import { createStreamDelivery } from './stream-delivery.ts';
 import { createVision } from './vision.ts';
@@ -27,7 +28,7 @@ import { createSourceArchive } from './source-archive.ts';
 import { createFilesRouter } from './files.ts';
 import { askAgent, isBusy, clearBusy, resetSession, useSession, currentSession, sessionsDir, modelId, piContextConfig } from './agent.ts';
 import { sessionFile, sessionFiles, readSession, sumFiles, usageForSession, costAsSonnet, listChats, readSessionMessages } from './usage.ts';
-import { MODELS, DEFAULT_MODEL, loadSaved, setModel, availableModels, probeProviders, probeModels, startAutoRefresh } from './models.ts';
+import { MODELS, DEFAULT_MODEL, loadSaved, setModel, availableModels, terminalCatalog, verifyTerminalModel } from './models.ts';
 import { piContextStatus } from './pi-context.ts';
 import { ChatThinking, chatThinking } from './chat-thinking.ts';
 import { createConversationProfiles } from './conversation-profiles.ts';
@@ -471,14 +472,15 @@ app.post('/api/chat/open', requireAuth, (req, res) => {
 });
 
 /* MODEL SELECTION: catalog availability and the actual execution model. */
-app.get('/api/chat/models', requireAuth, (req, res) => {
+app.get('/api/chat/models', requireAuth, async (req, res) => {
+  const status=await terminalCatalog().catch(()=>null);
   res.setHeader('Cache-Control', 'no-store');
   res.json({
     ok: true,
     current: modelId(),
     default: DEFAULT_MODEL,
-    /* Cached availability, highest combined price first. */
-    models: availableModels()
+    terminalAuth: status?.types ?? null,
+    models: availableModels(status)
   });
 });
 
@@ -496,10 +498,11 @@ app.post('/api/chat/thinking', requireAuth, async (req, res) => {
 
 /* A model change affects the next request, not the already-running Pi process.
    Keep the current session and allow switching while a request is active. */
-app.post('/api/chat/model', (req, res) => {
+app.post('/api/chat/model', async (req, res) => {
   const id = String(req.body?.model || '');
   try {
     if (!isAuthenticated(req)) return res.status(401).json({ error: 'Access key required' });
+    await verifyTerminalModel(id,false);
     const cur = setModel(id);
     /* Model changes preserve the native session and its conversation context. */
     res.json({ ok: true, current: cur, session: currentSession() });
@@ -518,9 +521,17 @@ app.post(['/api/chat/stop', '/api/chat/unlock'], requireAuth, (req, res) => {
 /* data/settings.json owns shared settings across devices.
    Browser storage is a startup cache, not the source of truth. */
 const SETTINGS_FILE = path.join(DATA_DIR, 'browser-settings.json');
-const TG_DATA_DIR = process.env.PI_WEB_TELEGRAM_DATA || DATA_DIR;
-const TG_DEFAULTS_FILE = path.join(TG_DATA_DIR, 'settings.json');
-const tgThinking = new ChatThinking(path.join(TG_DATA_DIR, 'chat-thinking.json'));
+// Installation-owned registry: request parameters never become filesystem paths.
+const tgAccounts: {key:string;label:string;data:string;base:string;identity:string;inspection:string;initial:Record<string,number>;catalog?:Parameters<typeof createConversationProfiles>[0]['catalog'];original?:boolean}[] = JSON.parse(fs.readFileSync('/etc/pi-web-instance/telegram-accounts.json','utf8'));
+if (tgAccounts.filter(a=>a.original===true).length!==1 || tgAccounts.some(a=>! /^[a-z][a-z0-9_-]{0,31}$/.test(a.key)) || new Set(tgAccounts.map(a=>a.key)).size!==tgAccounts.length) throw Error('Invalid Telegram accounts');
+const originalAccount=tgAccounts.find(a=>a.original===true)!;
+// A deployment typo must not turn two account names into writers of the same store or ticket.
+for (const field of ['data','inspection'] as const) {
+  if (new Set(tgAccounts.map(a=>fs.existsSync(a[field])?fs.realpathSync(a[field]):path.resolve(a[field]))).size!==tgAccounts.length) throw Error('Shared Telegram account path: '+field);
+}
+const privatePanel=Boolean(process.env.PI_WEB_PASSWORD || process.env.PI_WEB_PASSWORD_HASH);
+function tgIdentity(a:typeof tgAccounts[number]) { try { return JSON.parse(fs.readFileSync(a.identity,'utf8')).account_id; } catch(e) { if ((e as NodeJS.ErrnoException).code==='ENOENT') return null; throw e; } }
+app.get('/api/telegram/accounts',requireAuth,(_req,res)=>res.set('Cache-Control','no-store').json({original:originalAccount.key,accounts:tgAccounts.map(a=>({key:a.key,label:a.label,identity:tgIdentity(a)}))}));
 const SETTINGS_DEF = { customOn: true, customPrompt: '', character: '', memory: true, systemPrompt: true, root: false,
   /* How many earlier messages Telegram contexts may include (100 or 200). */
   memoryLimit: 200,
@@ -586,13 +597,42 @@ function writeSettings(body: any) {
   return next;
 }
 
-if (process.env.PI_WEB_TELEGRAM_DATA && (process.env.PI_WEB_PASSWORD || process.env.PI_WEB_PASSWORD_HASH)) {
-  app.use('/api/owner-request-inspection', (req, res, next) => isAuthenticated(req) ? next() : res.sendStatus(401), createOwnerRequestInspection());
-}
-app.use('/api/conversation-profiles', requireAuth, createConversationProfiles({
-  directory: TG_DATA_DIR,
+// Only presentation files from the original Salon. Never serve its document root as static content.
+const salonRoot=process.env.PI_WEB_SALON_ASSETS || '/var/www/nikita-site';
+if(privatePanel) app.get(/^\/nikita\/(app\.js|style\.css|vendor\/(?:marked\.js|purify\.js|plotly\.js|katex\/(?:katex\.min\.(?:js|css)|fonts\/KaTeX_[A-Za-z0-9_-]+\.woff2)))$/,requireAuth,(req,res)=>{
+ res.sendFile(req.params[0],{root:salonRoot,dotfiles:'deny'});
+});
+for (const account of tgAccounts) {
+ const prefix='/api/telegram/accounts/'+account.key, TG_DATA_DIR=account.data;
+ const TG_DEFAULTS_FILE=path.join(TG_DATA_DIR,'settings.json'),tgThinking=new ChatThinking(path.join(TG_DATA_DIR,'chat-thinking.json'));
+ if(privatePanel && account!==originalAccount) app.get('/nikita/accounts/'+account.key+'/:profile/',requireAuth,(req,res)=>{
+   if(!/^[a-z][a-z0-9_-]{0,79}$/.test(req.params.profile))return res.sendStatus(404);
+   if(!req.path.endsWith('/'))return res.redirect(308,req.path+'/');
+   res.set({'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}).sendFile('index.html',{root:salonRoot});
+ });
+ if (privatePanel) app.get(prefix+'/history',requireAuth,(req,res)=>{
+   res.set('Cache-Control','no-store');const peer=Number(req.query.peer),before=Number(req.query.before||0);
+   if(!Number.isSafeInteger(peer)||!peer||!Number.isSafeInteger(before)||before<0)return res.sendStatus(400);
+   const profile=req.query.profile,order=req.query.order??'desc';
+   if(profile!==undefined && (account===originalAccount || typeof profile!=='string' || !/^[a-z][a-z0-9_-]{0,79}$/.test(profile) || !['asc','desc'].includes(String(order))))return res.sendStatus(400);
+   if(tgIdentity(account)===null)return res.json({rows:[],...(profile===undefined?{}:{next:null})});
+   const s=accountSocket('/run/pi-telegram-history-'+account.key+'.sock');let raw='';s.setEncoding('utf8');s.setTimeout(4000,()=>s.destroy());
+   s.on('connect',()=>s.write(JSON.stringify({peer,before,...(profile===undefined?{}:{profile,order})})+'\n'));s.on('data',b=>{raw+=b;if(raw.length>1800000)s.destroy();});s.on('error',()=>{});
+   s.on('close',()=>{try{const d=JSON.parse(raw);if(!Array.isArray(d.rows))throw Error();res.json(d);}catch{res.status(503).json({error:'Account history unavailable or peer not bound.'});}});
+ });
+ if (privatePanel) {
+   const inspection=createOwnerRequestInspection(account.inspection);
+   app.use(account===originalAccount?[prefix+'/inspection','/api/owner-request-inspection']:prefix+'/inspection',requireAuth,inspection);
+ }
+ // The original IDs (including named DMs and multi-peer entries) already exist on disk.
+ const catalog=account===originalAccount ? JSON.parse(process.env.PI_WEB_CONVERSATION_PROFILES || '[]')
+   : account.catalog?.map(e=>({...e,chatId:account.initial[e.id]??null,chatIds:undefined}));
+ if(!Array.isArray(catalog)) throw Error('Missing Telegram profile catalog: '+account.key);
+ app.use(account===originalAccount?[prefix+'/profiles','/api/conversation-profiles']:prefix+'/profiles', requireAuth, createConversationProfiles({
+  directory: TG_DATA_DIR, catalog, bound:account!==originalAccount,
+  title:account===originalAccount?(process.env.PI_WEB_CONVERSATION_TITLE || 'Conversations'):account.label,
   basePrompt: () => {
-    const source = process.env.PI_WEB_TELEGRAM_BASE || process.env.PI_WEB_SHARED_SYSTEM_PROMPT;
+    const source = account.base;
     if (!source) throw Error('Shared base prompt is not configured');
     return fs.readFileSync(source, 'utf8');
   },
@@ -621,21 +661,24 @@ app.use('/api/conversation-profiles', requireAuth, createConversationProfiles({
       memoryEpoch: saved.memoryEpoch || 'initial', memoryResetAt: saved.memoryResetAt || 0 };
   }
 }));
+}
 // Each native document still passes the original owner gate. Only top-level browser
 // navigations use the two-screen host; readers, embedded clients and APIs stay native.
 function ownerScreen(req,res,file,screen){
   res.setHeader('Cache-Control','no-store');
   const sid=req.cookies?.cl_sid;
-  if(req.get('sec-fetch-dest')!=='document'||!sid||!isAuthenticated(req)||!(req.secure||req.get('x-forwarded-proto')==='https')||Object.keys(req.query).some(k=>screen!=='profiles'||k!=='chat'))return res.sendFile(path.join(PUBLIC,file));
-  const profile=screen==='profiles'&&typeof req.query.chat==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(req.query.chat)?'?chat='+encodeURIComponent(req.query.chat):'';
-  const src=screen==='chat'?'/':'/profiles'+profile;
+  if(req.get('sec-fetch-dest')!=='document'||!sid||!isAuthenticated(req)||!(req.secure||req.get('x-forwarded-proto')==='https')||Object.keys(req.query).some(k=>screen!=='profiles'||!['chat','account'].includes(k)))return res.sendFile(path.join(PUBLIC,file));
+  const account=screen==='profiles'?(req.query.account??originalAccount.key):'';
+  const params=new URLSearchParams({account}); if(typeof req.query.chat==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(req.query.chat))params.set('chat',req.query.chat);
+  const src=screen==='chat'?'/':'/profiles?'+params.toString().replaceAll('&','&amp;');
+  if(screen==='profiles')screen='profiles:'+account;
   markScreenSession(res,sid);
   res.setHeader('Content-Security-Policy',"frame-src 'self'; frame-ancestors 'none'; script-src 'self'; base-uri 'none'; object-src 'none'");
   res.setHeader('Vary','Sec-Fetch-Dest');
-  return res.type('html').send(`<!doctype html><html style="color-scheme:dark;background:#141414" data-epoch="${screenEpoch(sid)}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nikita</title><link rel="icon" href="/favicon.svg"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#141414;color-scheme:dark}iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#141414;color-scheme:dark}iframe:not([data-ready]),iframe[inert]{visibility:hidden;pointer-events:none}</style><script src="/screen-host.js" defer></script><body><iframe id="initial-screen" title="${screen}" allowfullscreen src="${src}"></iframe></body></html>`);
+  return res.type('html').send(`<!doctype html><html style="color-scheme:dark;background:#141414" data-original="${originalAccount.key}" data-epoch="${screenEpoch(sid)}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nikita</title><link rel="icon" href="/favicon.svg"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#141414;color-scheme:dark}iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#141414;color-scheme:dark}iframe:not([data-ready]),iframe[inert]{visibility:hidden;pointer-events:none}</style><script src="/screen-host.js" defer></script><body><iframe id="initial-screen" title="${screen}" allowfullscreen src="${src}"></iframe></body></html>`);
 }
 app.get('/api/screen-session',(req,res)=>{res.setHeader('Cache-Control','no-store');if(!isAuthenticated(req)||!req.cookies?.cl_sid)return res.sendStatus(401);res.setHeader('X-Pi-Screen-Epoch',screenEpoch(req.cookies.cl_sid));return res.status(204).end();});
-app.get('/profiles', requireAuth, (req,res)=>ownerScreen(req,res,'conversation-profiles.html','profiles'));
+app.get('/profiles', requireAuth, (req,res)=>{ if(req.query.account!==undefined&&!tgAccounts.some(a=>a.key===req.query.account))return res.sendStatus(404); return ownerScreen(req,res,'conversation-profiles.html','profiles'); });
 
 app.get('/api/settings', requireAuth, (req, res) => {
   const saved = readSettings();

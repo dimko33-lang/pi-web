@@ -155,7 +155,7 @@ class Runtime:
         self.bot, self.client = bot, client
         self.root = bot.HERE
         from circle_transcripts import configure, sql_reader
-        configure(sql_reader(self.root/'users'))
+        configure(sql_reader(self.root/'users', self.receipt_directory))
         self.access = Access(self.root/'access.sqlite3', bot.OWNER_ID)
         self.states = {bot.OWNER_ID:owner_state}
         self.locks = {}
@@ -171,12 +171,23 @@ class Runtime:
         self.last_channel_seen = {}
         self.server = None
 
+    def state_key(self, uid):
+        return uid
+
+    @staticmethod
+    def receipt_directory(peer):
+        return str(abs(peer))
+
+    def peer_directory(self, uid):
+        return str(uid)
+
     def state(self, uid):
-        if uid not in self.states:
-            directory = self.root/'users'/str(uid)
+        key = self.state_key(uid)
+        if key not in self.states:
+            directory = self.root/'users'/self.peer_directory(uid)
             directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-            self.states[uid] = self.bot.State(directory/'conversation.sqlite3')
-        return self.states[uid]
+            self.states[key] = self.bot.State(directory/'conversation.sqlite3')
+        return self.states[key]
 
     async def owner_visible_prompt(self, uid, current_id, state, text, limit, since):
         """Owner DM only: reconstruct dialogue from what Telegram still shows this peer.
@@ -245,7 +256,7 @@ class Runtime:
         return True
 
     def workspace(self, uid):
-        path = self.root/'workspaces'/str(uid)
+        path = self.root/'workspaces'/self.peer_directory(uid)
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
         return path
 
@@ -271,11 +282,25 @@ class Runtime:
             await verify_blocks(self.client, uid, last, entities)
         return last
 
+    def bridge_allowed(self, ctx):
+        return -ctx['uid'] in AUTHORIZED_CHATS if ctx.get('channel') else self.access.allowed(ctx['uid'])
+
+    def inspection_dm(self, uid, channel):
+        return not channel and uid == self.bot.OWNER_ID
+
+    def tool_role(self, uid, channel, actor_id):
+        from tool_policy import role_for
+        return role_for(uid, channel, actor_id, self.bot.OWNER_ID, PUBLIC_CHAT_ID,
+                        LIGHTCONE_CHAT_ID, (DEBRI_CHANNEL_ID, DEBRI_CHAT_ID), CURVELAB_CHAT_ID)
+
+    def project_runner(self, uid, channel):
+        return bool(channel and -uid == CURVELAB_CHAT_ID)
+
     async def bridge(self, reader, writer):
         try:
             request = json.loads(await asyncio.wait_for(reader.readline(),5))
             ctx = self.tokens.get(request.get('token',''))
-            if not ctx or not ((-ctx['uid'] in AUTHORIZED_CHATS) if ctx.get('channel') else self.access.allowed(ctx['uid'])):
+            if not ctx or not self.bridge_allowed(ctx):
                 raise ValueError('Нет доступа.')
             async with ctx['lock']:
                 ctx['calls'] += 1
@@ -305,10 +330,9 @@ class Runtime:
         uid, state = ctx['uid'], self.state(ctx['uid'])
         if not isinstance(params,dict):
             raise ValueError('Invalid parameters')
-        from tool_policy import role_for, tools_for, BUILTINS
-        role = role_for(uid, ctx.get('channel'), ctx.get('actor_id'), self.bot.OWNER_ID,
-                        PUBLIC_CHAT_ID, LIGHTCONE_CHAT_ID, (DEBRI_CHANNEL_ID, DEBRI_CHAT_ID), CURVELAB_CHAT_ID)
-        project_chat = bool(ctx.get('channel') and -uid == CURVELAB_CHAT_ID)
+        from tool_policy import tools_for, BUILTINS
+        role = self.tool_role(uid, ctx.get('channel'), ctx.get('actor_id'))
+        project_chat = self.project_runner(uid, ctx.get('channel'))
         if action == 'project_command' and project_chat:
             command = params.get('command')
             if not isinstance(command,str) or not 0 < len(command.encode()) <= 30000:
@@ -542,9 +566,8 @@ class Runtime:
         log.info('Telegram personality source=nikita-panel system=%s custom=%s', bool(character), bool(custom))
         log.info('Telegram model selection source=nikita-panel user=%s model=%s thinking=%s', uid, model, thinking)
         state = self.state(uid)
-        from tool_policy import role_for, tools_for
-        role = role_for(uid, channel, actor_id, self.bot.OWNER_ID, PUBLIC_CHAT_ID,
-                        LIGHTCONE_CHAT_ID, (DEBRI_CHANNEL_ID, DEBRI_CHAT_ID), CURVELAB_CHAT_ID)
+        from tool_policy import tools_for
+        role = self.tool_role(uid, channel, actor_id)
         owner = role in ('owner', 'channel_owner')
         active_memory, generation, since = memory_state or (profile_memory(profile) if profile else memory_snapshot())
         if memory is None:
@@ -564,7 +587,7 @@ class Runtime:
             text = background + '\n\n' + text
         token = secrets.token_urlsafe(32)
         ctx = {'uid':uid,'channel':channel,'actor_id':actor_id,'calls':0,'web_calls':0,'article_sent':False,'restart':False,'lock':asyncio.Lock(),
-            'owner_request': self.current_requests.get(uid) if owner else None,
+            'owner_request': self.current_requests.get(self.state_key(uid)) if owner else None,
             'approval_draft': state.pending() if owner else None}
         tools_enabled = profile.get('toolsOn', True) if profile else True
         ctx['tools_enabled'] = tools_enabled
@@ -577,7 +600,7 @@ class Runtime:
         if type(telegram_message_id) is int and telegram_message_id > 0 and (not channel or -uid in AUTHORIZED_CHATS):
             ctx['image_target'] = {'chat_id': -uid if channel else uid, 'reply_to': telegram_message_id}
         self.tokens[token] = ctx
-        directory = self.root/'pi-sessions'/str(uid)
+        directory = self.root/'pi-sessions'/self.peer_directory(uid)
         directory.mkdir(parents=True,exist_ok=True,mode=0o700)
         workspace = self.workspace(uid)
         native_pi = bool(profile and profile.get('piOn') is True)
@@ -603,7 +626,7 @@ class Runtime:
             tail_manner = '\n\n[Приписка владельца, не сообщение и не просьба ответить на неё: ' + note + ']'
             log.info('Tail manner applied chat=%s chars=%s', uid, len(note))
         tool_names = list(tools_for(role))
-        if channel and -uid == CURVELAB_CHAT_ID: tool_names.append('project_command')
+        if self.project_runner(uid, channel): tool_names.append('project_command')
         if role != 'owner':
             args += ['--no-builtin-tools']
         if tail_manner:
@@ -633,11 +656,12 @@ class Runtime:
             'NIKITA_ROLE':role})
         # Clear inherited controls before applying this pinned profile snapshot.
         env.pop('NIKITA_SYSTEM_FILE', None)
+        if not self.inspection_dm(uid, channel): env.pop('PI_TG_INSPECTION', None)
         env['NIKITA_TOOLS_ENABLED'] = '1' if tools_enabled else '0'
         env['NIKITA_SALON_SHOWCASE'] = '1' if channel and -uid == SALON_CHAT_ID else '0'
         env['NIKITA_PI_SITE'] = '1' if channel and -uid == PUBLIC_CHAT_ID else '0'
         env['NIKITA_STATIC_SITE'] = '1' if channel and -uid == ARRI_CHAT_ID else '0'
-        env['NIKITA_APP_PROJECT'] = '1' if channel and -uid == CURVELAB_CHAT_ID else '0'
+        env['NIKITA_APP_PROJECT'] = '1' if self.project_runner(uid, channel) else '0'
         system_file = None
         if profile and (native_pi or 'basePrompt' in profile or profile.get('baseOn') is False):
             base = profile.get('basePrompt')
@@ -665,7 +689,7 @@ class Runtime:
             proc = await asyncio.create_subprocess_exec(*args,*('@'+str(f) for f in earlier),cwd=str(workspace),env=env,
                 stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE,
                 start_new_session=True,limit=4_000_000)
-            self.processes[uid] = proc
+            self.processes[self.state_key(uid)] = proc
             try:
                 result = await collect_pi(proc, body)
                 result.used_tools |= bool(ctx['calls'])
@@ -673,7 +697,7 @@ class Runtime:
             except BaseException:
                 ctx['image_cancel'].set(); raise
             finally:
-                self.processes.pop(uid,None); await reap_pi(proc)
+                self.processes.pop(self.state_key(uid),None); await reap_pi(proc)
         try:
             code, result = await complete_turn(history_photos,text,invoke,unavailable='Не удалось открыть это фото из истории для текущего ответа.')
             final, failed, settled, stderr = result.text, result.failed, result.settled, result.stderr
@@ -731,11 +755,20 @@ class Runtime:
         """Brief messages are valid conversation; do not filter by length."""
         return bool(text.strip())
 
+    mention_fallback = '@@BOT_HANDLE@@'
+    poem_voice_peer = -@@PROJECT_PEER@@
+
+    def uses_name_formats(self, peer):
+        return True
+
+    def use_profile_voice(self, by_name):
+        return by_name != 'profile'
+
     async def lightcone_addressed(self, event, text, *, allow_reply=True):
         """Only an exact account mention or a reply to this account, never other mentions."""
         me = await self.client.get_me()
-        username = getattr(me, 'username', None) or '@@BOT_HANDLE@@'
-        if re.search(r'(?<![\w@])@' + re.escape(username) + r'(?![\w])', text, re.I):
+        username = getattr(me, 'username', None) or self.mention_fallback
+        if username and re.search(r'(?<![\w@])@' + re.escape(username) + r'(?![\w])', text, re.I):
             return True
         if rich_mentions(getattr(event.message, 'rich_message', None), me.id):
             return True
@@ -774,7 +807,7 @@ class Runtime:
             return  # Never speak from fallback settings in this group.
         default_mode, names = addressing_snapshot(event.chat_id)
         by_name = None
-        if event.chat_id in (SALON_CHAT_ID, PUBLIC_CHAT_ID):
+        if self.uses_name_formats(event.chat_id):
             names = other_address_names(names)
             if circle is None and not getattr(event.message, 'fwd_from', None):
                 by_name = name_format(getattr(event.message, 'raw_text', ''))
@@ -806,7 +839,8 @@ class Runtime:
             if by_name == 'circle':
                 circle = text
         log_uid = -event.chat_id  # separate history/dedup per authorized chat
-        lock = self.locks.setdefault(log_uid, asyncio.Lock())
+        key = self.state_key(log_uid)
+        lock = self.locks.setdefault(key, asyncio.Lock())
         async with lock:
             state = self.state(log_uid)
             prior_user_row = None
@@ -843,8 +877,8 @@ class Runtime:
             if addressed_candidate:
                 log.info('Name-address candidate chat=%s source_id=%s', event.chat_id, event.id)
             self.catch_up = False
-            self.last_request[log_uid] = time.monotonic()
-            self.running[log_uid] = asyncio.current_task()
+            self.last_request[key] = time.monotonic()
+            self.running[key] = asyncio.current_task()
             images = []
             try:
                 async with self.semaphore:
@@ -853,8 +887,8 @@ class Runtime:
                         return
                     heard=[]
                     images, attachment_note = await self.attachments(event, log_uid, motion_addressed=direct or owner_requested or addressed_candidate, on_current_speech=heard.append)
-                    speak=circle is None and not owner_requested and ('gacrux' if by_name == 'voice' else voice_policy(self.root/'users',event.message,text,heard,profile=profile))
-                    if (event.chat_id == -@@PROJECT_PEER@@ and by_name == 'voice' and speak == 'gacrux'
+                    speak=circle is None and not owner_requested and self.use_profile_voice(by_name) and ('gacrux' if by_name == 'voice' else voice_policy(self.root/'users',event.message,text,heard,profile=profile))
+                    if (event.chat_id == self.poem_voice_peer and by_name == 'voice' and speak == 'gacrux'
                             and re.search(r'\b(?:стих\w*|четверостиши\w*)\b',text,re.I)
                             and re.search(r'\b(?:ещ[её] раз|камерно)\b',text,re.I)):
                         speak='gacrux-poem'
@@ -891,7 +925,7 @@ class Runtime:
                     if queue and direct and not retry:
                         queue.remember_row(event.id, current_message_id)
                     if uid == self.bot.OWNER_ID:
-                        self.current_requests[log_uid] = {'message_id':event.id,'text':text,
+                        self.current_requests[key] = {'message_id':event.id,'text':text,
                             'forwarded':bool(getattr(event.message,'fwd_from',None)),
                             'reply_id':getattr(event.message,'reply_to_msg_id',None)}
                     # Every authorized chat shows the typing indicator and reads recent chat
@@ -959,8 +993,8 @@ class Runtime:
             except Exception:
                 log.exception('Channel reply failed chat=%s user=%s', event.chat_id, uid)
             finally:
-                self.current_requests.pop(log_uid, None)
-                self.running.pop(log_uid, None)
+                self.current_requests.pop(key, None)
+                self.running.pop(key, None)
                 for source in images:
                     if Path(source).parent == self.workspace(log_uid) / 'uploads':
                         try: Path(source).unlink(missing_ok=True)
@@ -979,11 +1013,12 @@ class Runtime:
             # No unsolicited reply to unapproved accounts, even on invalid invite.
             return
         if not self.access.allowed(uid): return
+        key = self.state_key(uid)
         if text == '/stop':
-            task = self.running.get(uid)
+            task = self.running.get(key)
             if task: task.cancel()
             return await self.reply(uid,'Остановил текущую работу.' if task else 'Сейчас ничего не выполняю.')
-        lock = self.locks.setdefault(uid,asyncio.Lock())
+        lock = self.locks.setdefault(key,asyncio.Lock())
         # Dedup and state are per-user; requests from different people never share a context.
         async with lock:
             if not self.access.allowed(uid): return
@@ -1014,10 +1049,10 @@ class Runtime:
             if profile and profile['replyMode'] == 'off':
                 return
             now = time.monotonic()
-            if uid != self.bot.OWNER_ID and now-self.last_request.get(uid,0)<3:
+            if uid != self.bot.OWNER_ID and now-self.last_request.get(key,0)<3:
                 return await self.reply(uid,'Слишком быстро. Подожди пару секунд.')
-            self.last_request[uid] = now
-            self.running[uid] = asyncio.current_task()
+            self.last_request[key] = now
+            self.running[key] = asyncio.current_task()
             images = []
             try:
                 async with self.semaphore, self.client.action(uid,'typing'):
@@ -1042,11 +1077,16 @@ class Runtime:
                                 reply_images, reply_note = await self.attachments(event, uid, message=replied)
                                 images = [*images, *reply_images]
                                 prompt += '\n\n[Same-chat Reply attachment: ' + reply_note + ']'
-                    speak=voice_policy(self.root/'users',event.message,text,heard,owner_dm=uid==self.bot.OWNER_ID,profile=profile)
-                    if speak: prompt+=SPOKEN_HINT
+                    from circle_command import name_format
+                    from circle_reply import send_circle, HINT as CIRCLE_HINT
+                    by_name = name_format(text) if self.uses_name_formats(uid) and not getattr(event.message, 'fwd_from', None) else None
+                    circle = by_name == 'circle'
+                    speak = by_name not in ('profile', 'circle') and ('gacrux' if by_name == 'voice' else voice_policy(self.root/'users',event.message,text,heard,owner_dm=uid==self.bot.OWNER_ID,profile=profile))
+                    if circle: prompt+=CIRCLE_HINT
+                    elif speak: prompt+=SPOKEN_HINT
                     current_message_id = state.add('user',prompt)
                     if uid == self.bot.OWNER_ID:
-                        self.current_requests[uid] = {'message_id':event.id,'text':text,
+                        self.current_requests[key] = {'message_id':event.id,'text':text,
                             'forwarded':bool(getattr(event.message,'fwd_from',None)),
                             'reply_id':event.message.reply_to_msg_id}
                     profile_args = {'profile': profile} if profile else {}
@@ -1075,8 +1115,8 @@ class Runtime:
                 state.add('assistant',answer)
                 await self.reply(uid,answer)
             finally:
-                self.current_requests.pop(uid,None)
-                self.running.pop(uid,None)
+                self.current_requests.pop(key,None)
+                self.running.pop(key,None)
                 for source in images:
                     if Path(source).parent == self.workspace(uid) / 'uploads':
                         try: Path(source).unlink(missing_ok=True)

@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import pwd
 import socket
+import subprocess
 import struct
 import time
 import uuid
@@ -240,7 +241,7 @@ async def handle(reader, writer):
     try:
         peer = writer.get_extra_info('socket').getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
         _, uid, _ = struct.unpack('3i', peer)
-        if uid not in (0, pwd.getpwnam('pi-nikita').pw_uid):
+        if uid != 0 and pwd.getpwuid(uid).pw_name not in ('pi-nikita','pi-tg-dim'):
             raise ImageError('Not authorized')
         line = await asyncio.wait_for(reader.readline(), 5)
         if len(line) > REQUEST_LIMIT:
@@ -290,6 +291,8 @@ async def main():
     SOCKET.unlink(missing_ok=True)
     server = await asyncio.start_unix_server(handle, str(SOCKET), limit=REQUEST_LIMIT + 1)
     SOCKET.chmod(0o660)
+    subprocess.run(['/usr/bin/setfacl','-m','u:pi-tg-dim:--x',str(SOCKET.parent)],check=True)
+    subprocess.run(['/usr/bin/setfacl','-m','u:pi-tg-dim:rw-',str(SOCKET)],check=True)
     log.info('Image worker ready')
     async with server:
         await server.serve_forever()

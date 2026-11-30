@@ -6,7 +6,7 @@ from install_config import APP,B,DATA,META,RELEASE,STATE,TG,catalog,domain_name,
 from prepare import REPO,bindings,load,stage,verify
 from pack_release import selected
 
-VERSION='0.15.0'; S=P(STATE); CL='/srv/nikita-projects/workspace'; MOUNT='srv-nikita\\x2dprojects-workspace.mount'; NODE='v22.23.4'; ENV={**os.environ,'PATH':'/opt/node22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','DEBIAN_FRONTEND':'noninteractive','PIP_DISABLE_PIP_VERSION_CHECK':'1','npm_config_update_notifier':'false'}
+VERSION='0.16.0'; S=P(STATE); CL='/srv/nikita-projects/workspace'; MOUNT='srv-nikita\\x2dprojects-workspace.mount'; NODE='v22.23.4'; ENV={**os.environ,'PATH':'/opt/node22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','DEBIAN_FRONTEND':'noninteractive','PIP_DISABLE_PIP_VERSION_CHECK':'1','npm_config_update_notifier':'false'}
 DEFER={'tg-agent.service','nikita-salon-history.timer','nikita-salon-piwep.timer'}
 
 def run(*argv,env=None,cwd=None,out=False):
@@ -41,7 +41,7 @@ def preflight():
     if shutil.disk_usage('/').free<18*1024**3:raise ValueError('At least 18 GiB free on the root volume required')
     reserved=[RELEASE,CL,'/srv/pi-workspaces','/srv/nikita-projects','/root/PiWebRuntime','/etc/nginx','/etc/letsencrypt','/etc/pi-web-instance','/usr/local/bin/node','/usr/local/bin/pi','/var/lib/docker','/etc/curvelab-editor.env']
     manifest=load(META/'source.json');reserved += ['/'+k.split('/')[0]+'/'+k.split('/')[1] for k in manifest['files'] if k.startswith('opt/') and '@@' not in k];reserved+=['/opt/node22','/opt/nikita-web-venv','/opt/nikita-web-browsers','/opt/pi-browsers'];reserved+=['/'+k for k in (*manifest['files'],*manifest['links']) if '@@' not in k]
-    reserved += ['/var/lib/nikita-project-sandbox','/var/lib/pi-browser-admin','/var/lib/nikita-home-save','/etc/pi-web-speech','/opt/nikita-circle-reserve','/etc/nikita-project-route','/var/lib/nikita-publications','/var/lib/nikita-salon-history','/var/lib/nikita-salon-piwep','/var/lib/nikita-science','/var/lib/nikita-image']
+    reserved += ['/var/lib/pi-telegram-accounts','/usr/local/lib/pi-telegram','/usr/local/lib/pi-owner-auth','/var/lib/nikita-project-sandbox','/var/lib/pi-browser-admin','/var/lib/nikita-home-save','/etc/pi-web-speech','/opt/nikita-circle-reserve','/etc/nikita-project-route','/var/lib/nikita-publications','/var/lib/nikita-salon-history','/var/lib/nikita-salon-piwep','/var/lib/nikita-science','/var/lib/nikita-image']
     reserved += [str(p) for pattern in ('/opt/pi-web-*','/var/lib/nikita-*','/var/www/pi-web-*','/home/*/PiWebRuntime','/etc/systemd/system/*nikita*','/etc/systemd/system/pi-web-*') for p in P('/').glob(pattern[1:])]
     collisions=sorted(set(p for p in reserved if os.path.lexists(p)))
     if collisions:raise ValueError('Not a clean host. Existing path preserved: '+collisions[0])
@@ -110,7 +110,7 @@ def copy_payload(v):
     directory(CL+'/work',0o700,'1000','1000');directory('/etc/nikita-project-route',0o750,'root','www-data')
 
 def init_state(cfg):
-    directory('/etc/pi-web-instance',0o750,'root','pi-nikita');directory('/etc/pi-web-instance/legacy-articles',0o700)
+    directory('/etc/pi-web-instance',0o711);directory('/etc/pi-web-instance/legacy-articles',0o700)
     for p in [B+'/root',B+'/root/.pi/agent',APP+'/sessions',APP+'/data',B+'/opt/projects']:directory(p,0o700,'pi-browser','pi-browser')
     directory(B+'/etc',0o750,'root','pi-browser');directory(DATA,0o2770,'pi-nikita','pi-nikita')
     # The Telegram metadata reader is intentionally in its own workspace: no access to B or browser authorization.
@@ -121,7 +121,23 @@ def init_state(cfg):
     for n in ('var/lib/nikita-publications','var/lib/nikita-salon-history','var/lib/nikita-salon-piwep','var/lib/nikita-live-archive/messages','var/www/pi-web-public','srv/nikita-projects/static/public'):directory('/'+n,0o755,'pi-nikita','pi-nikita')
     for k in ('ARRI_PEER','PROJECT_PEER'):
         if cfg['bindings'][k]:directory(TG+'/workspaces/'+cfg['bindings'][k]+'/site',0o700,'pi-nikita','pi-nikita')
-    run('systemd-tmpfiles','--create','/etc/tmpfiles.d/nikita-owner-json.conf')
+    run('systemd-tmpfiles','--create','/etc/tmpfiles.d/nikita-owner-json.conf','/etc/tmpfiles.d/pi-tg-panel-dim.conf')
+    dim='/var/lib/pi-telegram-accounts/dim';du='pi-tg-dim';ds=dim+'/state';dp=dim+'/panel';common=P('/usr/local/lib/pi-telegram');engine=common/'engine'
+    for p in ['/var/lib/pi-telegram-accounts',dim,dp]:directory(p,0o711)
+    for p in [ds,ds+'/home',ds+'/home/.pi',ds+'/home/.pi/agent',ds+'/users',ds+'/workspaces']:directory(p,0o700,du,du)
+    directory(dp+'/data',0o2750,'pi-browser',du);directory('/root/.pi/agent',0o700);directory(engine)
+    for name in ('models.json','server/pi-context-reader.mjs'):write(common/'metadata'/name,(P(APP)/name).read_bytes(),0o644)
+    for name in ('models.json','server'):
+        link=P(dp)/name;target=common/'metadata'/name
+        if not link.is_symlink():link.symlink_to(target)
+        assert link.resolve()==target
+    # Isolate the editable original checkout from the root-owned Dim runtime, as on the reference.
+    for name in load(META/'reference-defaults.json')['sharedTelegramFiles']:
+        write(engine/name,(P(TG)/name).read_bytes(),0o644)
+    for name in [*load(META/'reference-defaults.json')['sharedTelegramFiles'],'config.py','bound_account.py','venv','media-decoder','mathrender','working-rules.md']:
+        link=P(ds)/name;target=P(dp)/name if name=='working-rules.md' else engine/name
+        if not link.is_symlink():link.symlink_to(target)
+        assert link.readlink()==target
     for p in ('/opt/nikita-lightcone-archive','/opt/nikita-debri-archive','/var/www/instance-site-acme','/var/lib/nikita-science/work','/var/lib/pi-browser-admin','/var/lib/pi-browser-admin/jobs','/var/lib/nikita-home-save'):directory(p,0o700 if 'admin' in p or 'save' in p else 0o755)
     for n in ('data','.snapshots'):directory(CL+'/live-data/'+n,0o700,'1000','1000')
     for p,(text,mode,u,g) in seeds(cfg).items():
@@ -130,6 +146,7 @@ def init_state(cfg):
     db=P('/var/lib/nikita-salon-history/index.sqlite');conn=sqlite3.connect(db);conn.executescript('CREATE TABLE IF NOT EXISTS items(peer INTEGER,id INTEGER,section TEXT,stamp INTEGER,payload TEXT,original TEXT,PRIMARY KEY(peer,id)); CREATE TABLE IF NOT EXISTS cursors(peer INTEGER PRIMARY KEY,id INTEGER); CREATE INDEX IF NOT EXISTS by_section ON items(section,stamp);');conn.close();os.chown(db,uid('pi-nikita'),gid('pi-nikita'));db.chmod(0o600)
     for p in ['/srv/pi-workspaces/nikita',TG]:run('setfacl','-m','u:pi-browser:--x',p)
     run('setfacl','-m','u:pi-browser:r--',TG+'/working-rules.md');run('setfacl','-Rm','u:pi-browser:rwX',DATA);run('setfacl','-m','d:u:pi-browser:rwx,d:u:pi-nikita:rwx',DATA)
+    run('setfacl','-m','u:pi-nikita:r--,u:pi-tg-dim:r--','/etc/pi-web-instance/telegram-accounts.json');run('setfacl','-m','u:pi-browser:r--',dp+'/working-rules.md');run('setfacl','-m','d:u::rwx,d:g::r-x,d:o::---',dp+'/data')
     run('visudo','-cf','/etc/sudoers.d/pi-browser-launch')
 
 def runtimes(v):
@@ -151,6 +168,8 @@ def runtimes(v):
         run('/usr/bin/python3','-m','venv',dest);req=S/(name+'.lock');write(req,''.join(k+'=='+val+'\n' for k,val in deps['packages.'+name].items() if k!='pip'));run(dest+'/bin/python','-m','pip','install','--no-input','-r',req)
     run('/opt/nikita-web-venv/bin/python','-m','playwright','install','--with-deps','chromium',env={**ENV,'PLAYWRIGHT_BROWSERS_PATH':'/opt/nikita-web-browsers'})
     for n in ('voice_assets.py','speech_assets.py'):run(TG+'/venv/bin/python','-I','-B',str(REPO/'rootfs'/TG[1:]/n))
+    for n in ('venv','media-decoder','mathrender'):
+        dest=P('/usr/local/lib/pi-telegram/engine')/n;dest.mkdir(exist_ok=True);run('cp','-a','--reflink=auto',TG+'/'+n+'/.',str(dest));run('chown','-hR','root:root',dest);run('chmod','-R','a+rX,go-w',dest)
     ff=S/'ffmpeg.lock';write(ff,'imageio-ffmpeg==0.6.0 --hash=sha256:c7e46fcec401dd990405049d2e2f475e2b397779df2519b544b8aab515195282\n');run(hey+'/venv/bin/python','-m','pip','install','--no-deps','--require-hashes','-r',ff);binary=run(hey+'/venv/bin/python','-c','import imageio_ffmpeg as f;print(f.get_ffmpeg_exe())',out=True).strip();shutil.copy2(binary,hey+'/ffmpeg')
     for p,meta in load(META/'binaries.json').items():
         path=P(sub(p,v));h=hashlib.sha256()
@@ -238,5 +257,5 @@ def main():
                 if n=='activation':subprocess.run(['systemctl','disable','--now','nginx'])
                 print('Stopped at '+n+'; no success marker. Correct the error and rerun the SAME installer.',file=sys.stderr);raise
             write(marker,VERSION+'\n')
-        health(cfg,True);print('Private panel link (root-only copy: '+str(S/'access.txt')+'):\n'+(S/'access.txt').read_text().strip());print('Telegram is not enrolled. Use separate provider and Telegram credentials; never run a copied session on two hosts.')
+        health(cfg,True);print('Private panel link (root-only copy: '+str(S/'access.txt')+'):\n'+(S/'access.txt').read_text().strip());print('Telegram is not enrolled. Use terminal pi /login for providers. Never run a copied Telegram session on two hosts.')
 if __name__=='__main__':main()

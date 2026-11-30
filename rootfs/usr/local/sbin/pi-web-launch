@@ -101,7 +101,11 @@ def main():
         options += ['--bind',str(path),str(path)]
     options += ['--ro-bind','/dev/null',str(APP/'data/sessions.json'),
                 '--tmpfs',str(BASE/'rootfs/etc'),'--tmpfs','/root',
-                '--tmpfs','/tmp','--tmpfs','/run','--dev','/dev','--proc','/proc',
+                '--tmpfs','/tmp','--tmpfs','/run',
+                '--ro-bind-try','/run/pi-owner-auth.sock','/run/pi-owner-auth.sock',
+                '--perms','0755','--dir','/run/nikita-web',
+                '--ro-bind-try','/run/nikita-web/worker.sock','/run/nikita-web/worker.sock',
+                '--dev','/dev','--proc','/proc',
                 '--clearenv']
     for k,v in env.items(): options += ['--setenv',k,v]
     options += ['/usr/bin/setpriv','--reuid',str(USER.pw_uid),'--regid',str(USER.pw_gid),

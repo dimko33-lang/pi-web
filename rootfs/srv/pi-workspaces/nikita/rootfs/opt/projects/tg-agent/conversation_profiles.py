@@ -19,6 +19,23 @@ CHAT_PROFILES = {
     -@@LC_PEER@@: 'lightcone',
     -@@LAKE_PEER@@: 'lake',
 }
+# Unconfigured Frankfurt keeps its existing owner / individual / guest lookup.
+PRIVATE_PROFILES = None
+
+def configure_bound_profiles(peers):
+    """Install an admitted account's signed-peer map at worker startup, not per turn.
+
+    This is settings lookup only. It grants neither admission nor tool privileges.
+    Each account has its own process. Never overlay another account's bindings.
+    """
+    global CHAT_PROFILES, PRIVATE_PROFILES
+    if any(type(peer) is not int or not peer or not isinstance(key, str) or not key
+           for peer, key in peers.items()):
+        raise ValueError('Invalid profile binding')
+    CHAT_PROFILES = {peer: key for peer, key in peers.items() if peer < 0}
+    PRIVATE_PROFILES = {peer: key for peer, key in peers.items() if peer > 0}
+
+
 REPLY_MODES = ('mention_reply', 'addressed', 'mentions', 'all', 'off')
 NO_REPLY = '[NO_REPLY]'
 ADDRESSING_INSTRUCTIONS = (
@@ -69,6 +86,9 @@ def profile_for_chat(chat_id, panel=PANEL):
 def profile_for_private(user_id, owner_id, panel=PANEL):
     if type(user_id) is not int or user_id <= 0:
         return None
+    if PRIVATE_PROFILES is not None:
+        key = PRIVATE_PROFILES.get(user_id)
+        return read_profile(key, panel) if key is not None else None
     if user_id == owner_id:
         return read_profile('owner_dm', panel)
     return read_profile(f'dm_{user_id}', panel) or read_profile('guest_dm', panel)

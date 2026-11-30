@@ -1,3 +1,4 @@
+import { accounts, selected, label, accountSwitches } from './account-nav.js';
 import { createProfilePicker } from './profile-picker.js?v=2';
 import { initFullscreenControl } from './fullscreen-control.js?v=1';
 
@@ -14,7 +15,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     const active = document.activeElement;
     if (active instanceof HTMLTextAreaElement && active !== event.target) active.blur();
   });
-  const endpoint = '/api/conversation-profiles';
+  let list, account, prefix, endpoint;
   const fields = ['textOutput', 'voiceOutput', 'piOn', 'model', 'thinking', 'replyMode', 'systemPrompt', 'character', 'customPrompt', 'customOn', 'basePrompt', 'baseOn', 'toolsOn',
     'tail', 'tailOn', 'personLimit', 'memoryLimit', 'backgroundLimit'];
   const profileFields = editor => fields.concat(editor.item.kind === 'group' ? ['personOn', 'groupOn', 'backgroundOn'] : ['memory'], editor.item.kind === 'private' ? ['voicePreset'] : []);
@@ -63,13 +64,16 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     return [name, input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.valueAsNumber : input.value];
   }));
   const selectProfile = (id, push = false) => {
+    if (id === 'individual_2') id = [...editors.values()].find(editor => editor.item.kind === 'private' && editor.item.label === '@@SECOND_DM_LABEL@@')?.item.id;
     if (id === 'individual') id = [...editors.values()].find(editor => editor.item.label === 'Alexey Belykh')?.item.id;
+    if (!editors.has(id) && /^dm_\d+$/.test(id)) id = [...editors.values()].find(e=>e.item.kind==='private' && e.item.chatId===Number(id.slice(3)))?.item.id;
     if (!editors.has(id)) id = editors.keys().next().value;
     if (!id) return;
     const salon=document.querySelector('#salon-link');
-    const historyKey=/^dm_\d+$/.test(id)?'individual':id;
-    const canResume=/^(piwep|curvelab|arri|lightcone|lake|owner_dm|guest_dm|individual|salon_nikita|moisimeiz)$/.test(historyKey);
-    if(salon)salon.href=canResume?'https://@@SITE_HOST@@/nikita/'+historyKey+'/?resume=1':'/go/hub?chat='+encodeURIComponent(id);
+    const historyKey=/^dm_\d+$/.test(id)?(editors.get(id).item.label==='@@SECOND_DM_LABEL@@'?'individual_2':'individual'):id;
+    const canResume=/^(piwep|curvelab|arri|lightcone|lake|owner_dm|guest_dm|individual|individual_2|salon_nikita|moisimeiz)$/.test(historyKey);
+    if(salon && account.key!==list.original){const peer=editors.get(id).item.chatId;salon.href=peer?'/nikita/accounts/'+account.key+'/'+encodeURIComponent(id)+'/':'#profiles';}
+    else if(salon)salon.href=canResume?'https://@@SITE_HOST@@/nikita/'+historyKey+'/?resume=1':'/go/hub?chat='+encodeURIComponent(id);
     for (const [key, editor] of editors) {
       editor.section.hidden = key !== id;
       if (key === id) editor.tab.setAttribute('aria-current', 'page');
@@ -141,7 +145,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Show';
       button.className = 'instruction-show'; button.setAttribute('aria-controls', area.id);
       button.setAttribute('aria-label', 'Show ' + heading.textContent.trim() + ' text'); heading.append(button);
-      const key = 'profiles.show.' + id + '.' + name;
+      const key = 'profiles.show.' + (account.key===list.original?'':account.key+'.') + id + '.' + name;
       const display = open => {
         area.hidden = !open; button.setAttribute('aria-expanded', String(open));
         if (open && name === 'pi') {
@@ -159,7 +163,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     const details = document.createElement('details'); details.className = 'request-inspector';
     details.innerHTML = '<summary>Request JSON</summary><p>One test in My DM. Turn off Tools, Dialogue and Response style; send a new message containing only ok. Expires after 10 minutes.</p><button type="button" data-arm>Capture next ok</button> <button type="button" data-clear>Clear</button><p role="status"></p><pre></pre>';
     section.append(details);
-    const api = '/api/owner-request-inspection', status = details.querySelector('[role=status]'), pre = details.querySelector('pre');
+    const api = prefix+'/inspection', status = details.querySelector('[role=status]'), pre = details.querySelector('pre');
     let seq = 0, busy = false;
     const update = async action => {
       if (busy || !details.open || section.hidden || document.hidden) return;
@@ -190,6 +194,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       ? 'Shared defaults; each person keeps a separate conversation and history.'
       : privateConversation ? 'Your private Telegram conversation.' : 'Telegram ' + (item.chatIds || [item.chatId]).join(' / ');
     const form = section.querySelector('form');
+    accountSwitches(form,list.accounts,account.key,item.id==='individual_dm' && item.chatId ? 'dm_'+item.chatId : item.id);
     if (item.kind !== 'private') form.elements.voicePreset.parentElement.remove();
     const toolbar = document.createElement('div'); toolbar.className = 'profile-toolbar';
     form.prepend(toolbar);
@@ -226,7 +231,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       form.elements.model.add(new Option(label, model.id));
     }
     const tab = document.createElement('a'); tab.className = 'nav-button'; tab.textContent = item.label;
-    tab.href = '/profiles?chat=' + encodeURIComponent(item.id);
+    tab.href = '/profiles?account='+account.key+'&chat=' + encodeURIComponent(item.id);
     tab.addEventListener('click', event => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault(); selectProfile(item.id, true);
@@ -255,7 +260,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     if (data.revision < revision) return;
     revision = data.revision;
     addressingNames = Array.isArray(data.addressingNames) ? data.addressingNames : null;
-    document.querySelector('#title').textContent = data.title; document.title = data.title;
+    document.querySelector('#title').textContent = label(account); document.title = label(account);
     for (const item of data.profiles) {
       if (item.id === 'lake') item.label = 'Soul Lake';
       fill(editors.get(item.id) || createEditor(item), item);
@@ -297,6 +302,8 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
   }
   async function start() {
     try {
+      list=await accounts;account=list.accounts.find(a=>a.key===selected(list));if(!account)throw Error('Unknown account');
+      prefix='/api/telegram/accounts/'+account.key;endpoint=prefix+'/profiles';
       const [data, models] = await Promise.all([request(endpoint), request('/api/chat/models')]);
       catalog = models.models; apply(data); message(status, data.profiles.length ? '' : 'No conversations registered.');
       window.addEventListener('pi-screen-show',()=>{ if(Date.now()-profileRefreshedAt>4500)void sync(); });

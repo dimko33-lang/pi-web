@@ -19,12 +19,12 @@ def file_reader(base):
         return item.get('text', '') if isinstance(item, dict) and item.get('source') == source else ''
     return read
 
-def sql_reader(users):
+def sql_reader(users, directory=lambda peer: str(abs(peer))):
     """Reference transport: read its existing per-peer receipts without creating a DB."""
     import sqlite3
     from contextlib import closing
     def read(peer, mid, source):
-        path = Path(users)/str(abs(peer))/'conversation.sqlite3'
+        path = Path(users)/directory(peer)/'conversation.sqlite3'
         if not path.is_file(): return ''
         with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='circle_transcripts'").fetchone(): return ''

@@ -32,6 +32,7 @@
   "SALON_COOKIE": "secret64",
   "SALON_HANDLE": "identifier",
   "SALON_PEER": "integer",
+  "SECOND_DM_LABEL": "label",
   "SIMEIZ_PEER": "integer",
   "SITE_HOST": "host",
   "SITE_WWW": "host"

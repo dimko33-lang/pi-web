@@ -1,0 +1,31 @@
+[Unit]
+Description=Resolve one allowlisted Pi provider request
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -I /usr/local/lib/pi-owner-auth/peer.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+User=root
+Group=root
+WorkingDirectory=/
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=tmpfs
+# Same files and lock directory as terminal Pi, mounted only inside this worker.
+BindPaths=/root/.pi/agent:/mnt
+InaccessiblePaths=-/srv -/var/lib/pi-browser-admin
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictSUIDSGID=true
+TasksMax=32
+MemoryMax=384M
+RuntimeMaxSec=30s
+LimitCORE=0

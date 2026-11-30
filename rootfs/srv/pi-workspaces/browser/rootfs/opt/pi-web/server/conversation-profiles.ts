@@ -29,12 +29,16 @@ function panelSettings(settings: Profile, entry: CatalogEntry) {
 const modes = ['mention_reply', 'addressed', 'mentions', 'all', 'off'];
 
 export function createConversationProfiles(options: {
+  catalog: CatalogEntry[]; title: string; bound: boolean;
   directory: string; defaults: (entry: CatalogEntry) => Profile;
   basePrompt: () => string;
   models: () => string[]; thinking: (model: string) => Promise<{ levels: string[]; level: string }>;
   notice?: (entry: CatalogEntry) => string;
 }) {
-  const catalog: CatalogEntry[] = JSON.parse(process.env.PI_WEB_CONVERSATION_PROFILES || '[]');
+  const entries = (data: any): CatalogEntry[] => !options.bound ? options.catalog : [...options.catalog, ...(data.extra || [])].map(e => {
+    const chatId = Object.hasOwn(data.bindings || {}, e.id) ? data.bindings[e.id] : e.chatId;
+    return { ...e, chatId, chatIds: chatId ? [chatId] : [] };
+  });
   const file = path.join(options.directory, 'conversation-profiles.json');
   const router = Router();
   const read = () => {
@@ -59,8 +63,8 @@ export function createConversationProfiles(options: {
   };
   const view = (data: ReturnType<typeof read>) => ({
     addressingNames: addressingNames(),
-    title: process.env.PI_WEB_CONVERSATION_TITLE || 'Conversations', revision: data.revision,
-    profiles: catalog.map(entry => ({ id: entry.id, label: entry.label, chatId: entry.chatId,
+    title: options.title, revision: data.revision,
+    profiles: entries(data).map(entry => ({ id: entry.id, label: entry.label, chatId: entry.chatId,
       chatIds: entry.chatIds || (entry.chatId ? [entry.chatId] : []), kind: entry.kind || 'group',
       notice: options.notice?.(entry) || '',
       independent: !!data.profiles[entry.id], settings: panelSettings({ personLimit: 0, textOutput: false, voiceOutput: false, piOn: false, customOn: true, baseOn: true, toolsOn: true, basePrompt: options.basePrompt(),
@@ -100,8 +104,10 @@ export function createConversationProfiles(options: {
     if (explicit) profile.memory = windows.some(([on]) => input[on]); // Compatibility summary, not a fourth switch.
     return profile;
   };
-  router.get('/', (_req, res) => {
-    try { res.setHeader('Cache-Control', 'no-store'); res.json(view(read())); }
+  router.get('/', (req, res) => {
+    try { res.setHeader('Cache-Control', 'no-store'); const data=read();
+      // The Salon needs routing metadata, never prompts or settings.
+      res.json(req.query.view==='peers' ? entries(data).map(({id,label,chatId})=>({id,label,chatId})) : view(data)); }
     catch (error) { res.status(503).json({ error: (error as Error).message }); }
   });
   router.get('/pi-reference', async (_req, res) => {
@@ -121,9 +127,32 @@ export function createConversationProfiles(options: {
       res.setHeader('Cache-Control', 'no-store'); res.json(await options.thinking(model));
     } catch (error) { res.status(400).json({ error: (error as Error).message }); }
   });
+  function publish(data: any) {
+    fs.mkdirSync(options.directory,{recursive:true}); const tmp=file+'.'+crypto.randomUUID()+'.tmp';
+    try { fs.writeFileSync(tmp,JSON.stringify(data,null,2),{mode:0o640,flag:'wx'}); fs.chmodSync(tmp,0o640); fs.renameSync(tmp,file); }
+    finally { fs.rmSync(tmp,{force:true}); }
+  }
+  if(options.bound) router.post('/binding', (req,res) => {
+    try {
+      if (!req.is('application/json')) return res.sendStatus(415);
+      const d=read(), b=req.body, list=entries(d);
+      if (d.revision!==b.revision) return res.status(409).json({error:'Reload before changing bindings.'});
+      const id=b.peer, fresh=b.id===null;
+      if (!(id===null || Number.isSafeInteger(id) && id!==0)) throw Error('Use a numeric Telegram peer ID.');
+      let entry=list.find(e=>e.id===b.id);
+      if (fresh) {
+        if (!id || typeof b.label!=='string' || !b.label.trim() || b.label.length>80) throw Error('A name and peer are required.');
+        entry={id:'chat_'+crypto.randomUUID(),label:b.label.trim(),kind:id>0?'private':'group',chatId:null,tailKey:''};
+        d.extra=[...(d.extra||[]),entry];
+      }
+      if (!entry || entry.kind==='private_default' || id!==null && ((entry.kind==='group')!==(id<0))) throw Error('Peer type does not match profile.');
+      if (id!==null && list.some(e=>e.id!==entry!.id && e.chatId===id)) throw Error('Peer is already bound in this account.');
+      d.bindings={...(d.bindings||{}),[entry.id]:id}; d.revision++; publish(d); res.json(view(d));
+    } catch(e) { res.status(400).json({error:(e as Error).message}); }
+  });
   router.post('/:id', async (req, res) => {
     try {
-      const entry = catalog.find(item => item.id === req.params.id);
+      const entry = entries(read()).find(item => item.id === req.params.id);
       if (!entry) return res.status(404).json({ error: 'Unknown conversation' });
       let next: Profile | undefined;
       let inherited: Profile | undefined;
@@ -160,14 +189,7 @@ export function createConversationProfiles(options: {
       next.memoryEpoch = reset || restore ? crypto.randomUUID() : previous.memoryEpoch;
       next.memoryResetAt = reset ? Date.now() : restore ? 0 : previous.memoryResetAt;
       const updated = { ...data, revision: data.revision + 1, profiles: { ...data.profiles, [entry.id]: next } };
-      fs.mkdirSync(options.directory, { recursive: true });
-      const temporary = file + '.' + crypto.randomUUID() + '.tmp';
-      try {
-        fs.writeFileSync(temporary, JSON.stringify(updated, null, 2), { mode: 0o600 });
-        // The dedicated browser owns writes; the Telegram group only needs reads.
-        if (process.env.PI_WEB_TELEGRAM_DATA) fs.chmodSync(temporary, 0o640);
-        fs.renameSync(temporary, file);
-      } finally { try { fs.unlinkSync(temporary); } catch { /* Already published. */ } }
+      publish(updated);
       res.json(view(updated));
     } catch (error) { res.status(400).json({ error: (error as Error).message }); }
   });

@@ -8,7 +8,7 @@ from prepare import REPO, verify
 
 def main():
     m,_=verify();src=REPO/'rootfs';pfiles=set(m['files']);reg=json.loads((src/'etc/nikita-home-save/projects.json').read_bytes())['projects'];roots={p for group in reg.values() for p in group}
-    for path in ('srv/nikita-projects/workspace/work/index.js','srv/nikita-projects/workspace/release-a/server.js','var/www/pi-web-public/index.html','var/lib/nikita-publications/example.json','srv/pi-workspaces/browser/rootfs/opt/pi-web/projects/private/page.html','opt/projects/private/release.zip','var/lib/nikita-live-archive/messages/user1.json'):
+    for path in ('srv/nikita-projects/workspace/work/index.js','srv/nikita-projects/workspace/release-a/server.js','var/www/pi-web-public/index.html','var/lib/nikita-publications/example.json','srv/pi-workspaces/browser/rootfs/opt/pi-web/projects/private/page.html','opt/projects/private/release.zip','var/lib/nikita-live-archive/messages/user1.json','var/lib/pi-telegram-accounts/dim/state/account.session','var/lib/pi-telegram-accounts/dim/panel/data/conversation-profiles.json','srv/pi-workspaces/nikita/rootfs/opt/pi-web/data/conversation-profiles.json'):
         try:check_public_path(path)
         except ValueError:pass
         else:raise AssertionError('Private path accepted: '+path)

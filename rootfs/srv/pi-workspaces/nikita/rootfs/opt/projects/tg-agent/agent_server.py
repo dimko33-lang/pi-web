@@ -18,7 +18,7 @@ from telethon import events, functions, types, utils
 from config import API_ID, API_HASH, SESSION
 from approval_state import State, OWNER_ID, owner_private, command
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(os.environ['PI_TG_STATE']).resolve() if os.getenv('PI_TG_BOUND_ACCOUNT') else Path(__file__).resolve().parent
 PI_BIN = os.environ.get('NIKITA_PI_BIN', '/opt/pi-web-runtime/node_modules/.bin/pi')
 STATE_PATH = HERE / 'assistant.sqlite3'
 SYSTEM_PATH = HERE / 'assistant-system.txt'
@@ -668,13 +668,13 @@ async def poll_project_channel(client, runtime, after_id, chat_id=-@@PROJECT_PEE
 
 async def main():
     os.umask(0o077)
-    state = State(STATE_PATH)
-    state.interrupt()
+    from original_service import OriginalService
+    service = OriginalService(HERE, OWNER_ID)
     client = TelegramClient(SESSION, API_ID, API_HASH)
     await client.connect()
-    if not await client.is_user_authorized():
-        raise RuntimeError('Telegram session is not authorized')
-    me = await client.get_me()
+    me = await service.verify(client)
+    state = State(STATE_PATH)
+    state.interrupt()
     log.info('Started account=%s mode=owner-approval-only', me.id)
     if not state.history() and not state.get('history_reset'):
         # Only seed an initial migration, never an explicitly reset conversation.
@@ -685,6 +685,7 @@ async def main():
         log.info('Imported private history count=%s', len(recent))
     runtime = Runtime(sys.modules[__name__], client, state)
     await runtime.start()
+    await service.start(runtime, client)
     from archive_sync import ReaderUpdates
     runtime.reader_updates = ReaderUpdates()
     reader_task = asyncio.create_task(runtime.reader_updates.run(client))
@@ -726,7 +727,9 @@ async def main():
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        await service.close()
         await runtime.close()
+        await client.disconnect()
 
 
 if __name__ == '__main__':

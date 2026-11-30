@@ -347,6 +347,11 @@
       "mode": "0600",
       "user": "root"
     },
+    "etc/nginx/conf.d/nikita-history-resume.conf": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "etc/nginx/conf.d/nikita-legacy-articles.conf": {
       "group": "root",
       "mode": "0600",
@@ -467,6 +472,16 @@
       "mode": "0440",
       "user": "root"
     },
+    "etc/systemd/system/nikita-history-view.service": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/nikita-history-view.socket": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "etc/systemd/system/nikita-home-save.socket": {
       "group": "root",
       "mode": "0644",
@@ -527,7 +542,17 @@
       "mode": "0644",
       "user": "root"
     },
+    "etc/systemd/system/nikita-salon-history.service.d/80-single-client.conf": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "etc/systemd/system/nikita-salon-history.timer": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/nikita-salon-history.timer.d/80-single-client.conf": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -537,7 +562,17 @@
       "mode": "0644",
       "user": "root"
     },
+    "etc/systemd/system/nikita-salon-piwep.service.d/80-single-client.conf": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "etc/systemd/system/nikita-salon-piwep.timer": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/nikita-salon-piwep.timer.d/80-single-client.conf": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -597,7 +632,47 @@
       "mode": "0644",
       "user": "root"
     },
+    "etc/systemd/system/pi-owner-auth.socket": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/pi-owner-auth.socket.d/70-dim-acl.conf": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/pi-owner-auth.socket.d/75-nikita-acl.conf": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/pi-owner-auth@.service": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/pi-telegram-history@.socket": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/pi-telegram-history@nikita.socket": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/pi-telegram@dim.service": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "etc/systemd/system/pi-web-circle-@@INSTANCE@@.socket": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/pi-web-circle-@@INSTANCE@@.socket.d/70-dim-acl.conf": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -612,12 +687,22 @@
       "mode": "0644",
       "user": "root"
     },
+    "etc/systemd/system/pi-web-gacrux-@@INSTANCE@@.socket.d/70-dim-acl.conf": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "etc/systemd/system/pi-web-gacrux-@@INSTANCE@@@.service": {
       "group": "root",
       "mode": "0644",
       "user": "root"
     },
     "etc/systemd/system/pi-web-heygen-@@INSTANCE@@.socket": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/pi-web-heygen-@@INSTANCE@@.socket.d/70-dim-acl.conf": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -677,12 +762,22 @@
       "mode": "0644",
       "user": "root"
     },
+    "etc/systemd/system/tg-agent.service.d/70-account.conf": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "etc/systemd/system/var-lib-nikita\\x2dscience-work.mount": {
       "group": "root",
       "mode": "0644",
       "user": "root"
     },
     "etc/tmpfiles.d/nikita-owner-json.conf": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/tmpfiles.d/pi-tg-panel-dim.conf": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -842,6 +937,11 @@
       "mode": "0644",
       "user": "root"
     },
+    "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/account-nav.js": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/chat-images.js": {
       "group": "root",
       "mode": "0644",
@@ -965,6 +1065,11 @@
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/scientific-content.css": {
       "group": "pi-browser",
       "mode": "0640",
+      "user": "root"
+    },
+    "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/screen-host.js": {
+      "group": "root",
+      "mode": "0644",
       "user": "root"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/source-save.css": {
@@ -1218,6 +1323,11 @@
       "user": "root"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/pi-vision.ts": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/pi-web-read.ts": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -1587,6 +1697,11 @@
       "mode": "0777",
       "user": "root"
     },
+    "usr/local/lib/nikita-history-view.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "usr/local/lib/nikita-home-save.py": {
       "group": "root",
       "mode": "0644",
@@ -1623,6 +1738,46 @@
       "user": "root"
     },
     "usr/local/lib/nikita-salon-piwep.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-owner-auth/client.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-owner-auth/peer.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-owner-auth/resolve.mjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-telegram/account_ipc.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-telegram/bound_worker.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-telegram/engine/bound_account.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-telegram/engine/config.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-telegram/original_service.py": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -1956,31 +2111,6 @@
       "group": "root",
       "mode": "0644",
       "user": "root"
-    },
-    "usr/local/lib/nikita-history-view.py": {
-      "mode": "0644",
-      "user": "root",
-      "group": "root"
-    },
-    "etc/systemd/system/nikita-history-view.socket": {
-      "mode": "0644",
-      "user": "root",
-      "group": "root"
-    },
-    "etc/systemd/system/nikita-history-view.service": {
-      "mode": "0644",
-      "user": "root",
-      "group": "root"
-    },
-    "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/screen-host.js": {
-      "mode": "0644",
-      "user": "root",
-      "group": "root"
-    },
-    "etc/nginx/conf.d/nikita-history-resume.conf": {
-      "user": "root",
-      "group": "root",
-      "mode": "0644"
     }
   }
 }

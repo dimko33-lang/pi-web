@@ -1,8 +1,12 @@
 {
   "format": 1,
   "optionalRoots": [
-    "opt/curvelab-editor", "etc/curvelab-editor.env", "etc/systemd/system/curvelab-editor.service",
-    "etc/curvelab-route", "etc/pi-web-speech"
+    "opt/curvelab-editor",
+    "etc/curvelab-editor.env",
+    "etc/systemd/system/curvelab-editor.service",
+    "etc/curvelab-route",
+    "etc/pi-web-speech",
+    "root/.pi/agent/auth.json"
   ],
   "projects": {
     "nikita": [
@@ -33,7 +37,10 @@
       "opt/nikita-science"
     ],
     "app-platform": [
-      "opt/nikita-project-runtime", "opt/nikita-reader-ui", "usr/local/bin/nikita-project", "etc/pi-web-instance"
+      "opt/nikita-project-runtime",
+      "opt/nikita-reader-ui",
+      "usr/local/bin/nikita-project",
+      "etc/pi-web-instance"
     ],
     "website-roots": [
       "var/www"
@@ -71,6 +78,12 @@
       "usr/local/sbin/pi-web-launch",
       "etc/sudoers.d/pi-browser-launch",
       "var/lib/pi-browser-admin"
+    ],
+    "telegram-accounts": [
+      "var/lib/pi-telegram-accounts",
+      "etc/nikita-history-views.json",
+      "usr/local/lib/pi-telegram",
+      "etc/tmpfiles.d/pi-tg-panel-dim.conf"
     ]
   }
 }

@@ -1,0 +1,11 @@
+[Unit]
+Description=Original Telegram account history
+PartOf=tg-agent.service
+RefuseManualStart=yes
+StopWhenUnneeded=yes
+[Socket]
+ListenStream=/run/pi-telegram-history-nikita.sock
+Service=tg-agent.service
+SocketUser=pi-browser
+SocketMode=0600
+RemoveOnStop=yes

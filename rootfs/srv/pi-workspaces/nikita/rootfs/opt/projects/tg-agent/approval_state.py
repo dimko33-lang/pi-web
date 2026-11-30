@@ -1,11 +1,13 @@
 """Persistent conversation and one-shot, owner-approved outbox. No network code."""
 import json
+import os
 import re
 import secrets
 import sqlite3
 import time
 
-OWNER_ID = @@OWNER_ID@@
+# A bound transport never inherits the original owner's authority.
+OWNER_ID = 0 if os.getenv('PI_TG_BOUND_ACCOUNT') else @@OWNER_ID@@
 # Keep one current message plus up to 500 earlier rows for the next model turn.
 HISTORY_ROWS = 501
 

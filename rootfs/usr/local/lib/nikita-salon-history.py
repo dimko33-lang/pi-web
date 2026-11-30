@@ -1,10 +1,7 @@
 """Owner-only archive of outgoing Telegram messages. Never index incoming text."""
 import asyncio, json, mimetypes, os, shutil, sqlite3, tempfile
 from pathlib import Path
-from telethon import TelegramClient
-from telethon.sessions import StringSession
 from telethon.tl.types import MessageMediaPhoto, MessageMediaDocument
-from config import API_ID, API_HASH
 from circle_transcripts import sql_reader, lookup
 receipt = sql_reader(Path.cwd()/'users')
 
@@ -17,7 +14,10 @@ def atomic(path, data):
         f.write(data); os.fchmod(f.fileno(),0o644)
     os.replace(f.name,path)
 
-async def main():
+async def collect(client):
+    # The caller owns the connected client and its lifetime. Verify before any archive write.
+    me=await client.get_me()
+    if not me or me.id!=AUTHOR: raise RuntimeError('Unexpected Telegram account')
     for k in KEYS: (ROOT/k).mkdir(exist_ok=True)
     db=sqlite3.connect(ROOT/'index.sqlite');db.executescript('CREATE TABLE IF NOT EXISTS items(peer INTEGER, id INTEGER, section TEXT, stamp INTEGER, payload TEXT, original TEXT, PRIMARY KEY(peer,id)); CREATE TABLE IF NOT EXISTS cursors(peer INTEGER PRIMARY KEY, id INTEGER); CREATE INDEX IF NOT EXISTS by_section ON items(section,stamp);')
     def export(k):
@@ -32,11 +32,8 @@ async def main():
                         row['text']=text;db.execute('UPDATE items SET payload=? WHERE peer=? AND id=?',(json.dumps(row,ensure_ascii=False),peer,mid))
             records.append(row)
         db.commit();atomic(ROOT/k/'messages.json',json.dumps(records,ensure_ascii=False).encode())
-    for k in KEYS: export(k)
-    client=TelegramClient(StringSession(Path('send.string').read_text().strip()), API_ID, API_HASH)
-    await client.connect()
     try:
-        me=await client.get_me();assert me and me.id==AUTHOR
+        for k in KEYS: export(k)
         dialogs=await client.get_dialogs();dialogs.sort(key=lambda d:(d.id not in GROUPS and d.id!=OWNER,))
         for d in dialogs:
             if d.id in GROUPS: key=GROUPS[d.id]
@@ -59,5 +56,16 @@ async def main():
                 if count%50==0:export(key)
             if count: export(key)
         print(dict(db.execute('SELECT section,count(*) FROM items GROUP BY section')))
-    finally: await client.disconnect();db.close()
-asyncio.run(main())
+    finally: db.close()
+
+async def main():
+    # Existing standalone timer entry only. The shared runtime calls collect(client).
+    from config import API_ID, API_HASH
+    from telethon import TelegramClient
+    from telethon.sessions import StringSession
+    client=TelegramClient(StringSession(Path('send.string').read_text().strip()), API_ID, API_HASH)
+    await client.connect()
+    try: await collect(client)
+    finally: await client.disconnect()
+
+if __name__=='__main__': asyncio.run(main())

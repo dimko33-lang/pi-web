@@ -4,15 +4,15 @@ from pathlib import Path
 
 ROOT = Path('/var/lib/nikita-salon-history')
 BINDINGS = Path('/etc/nikita-history-views.json')
-SECTIONS = {'individual', 'guest_dm', 'salon_nikita', 'moisimeiz'}
+SECTIONS = {'individual', 'individual_2', 'guest_dm', 'salon_nikita', 'moisimeiz'}
 
 def rows(section):
     bindings = json.loads(BINDINGS.read_bytes())
-    if section in ('individual', 'guest_dm'):
-        peer = bindings['individual']; prefix = f'{peer}-' if peer else None
+    if section in ('individual', 'individual_2', 'guest_dm'):
+        prefixes = {k: f'{bindings[k]}-' for k in ('individual', 'individual_2') if bindings.get(k)}
         path = ROOT/'guest_dm/messages.json'
         if not path.exists(): return []
-        return [m for m in json.loads(path.read_bytes()) if bool(prefix and m['key'].startswith(prefix)) == (section == 'individual')]
+        return [m for m in json.loads(path.read_bytes()) if next((k for k, prefix in prefixes.items() if m['key'].startswith(prefix)), 'guest_dm') == section]
     peer = bindings[section]
     if not peer: return []
     db = Path('/opt/tg-agent/users')/str(abs(int(peer)))/'conversation.sqlite3'

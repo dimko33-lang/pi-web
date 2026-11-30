@@ -1,0 +1,15 @@
+[Unit]
+Description=Terminal Pi provider access for authorized consumers
+
+[Socket]
+ListenStream=/run/pi-owner-auth.sock
+Accept=yes
+SocketUser=root
+# Stage 1: grant the existing browser UID only; no Telegram handoff yet.
+SocketGroup=pi-browser
+SocketMode=0660
+MaxConnections=12
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

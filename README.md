@@ -50,7 +50,7 @@ python3 -B tools/test_installer.py --http
 python3 -B tools/ubuntu_install.py --plan
 ```
 
-To verify the pinned Pi 1.7.0 without touching the payload or using an existing Pi account, run from the repository root with Node 22.23.4:
+To verify the pinned Pi 1.6.0 without touching the payload or using an existing Pi account, run from the repository root with Node 22.23.4:
 
 ```sh
 rt=$(mktemp -d)

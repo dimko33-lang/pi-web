@@ -14,7 +14,8 @@ from telethon.errors import ChatSendVoicesForbiddenError
 
 ASSETS=Path(sys.prefix)/'nikita-speech-irina-v1'
 ENCODER=Path(__file__).resolve().parent/'media-decoder/voice-pack.cjs'
-INSTANCE=hashlib.sha256(os.fsencode(Path(sys.prefix).resolve())).hexdigest()[:12]
+INSTANCE=os.environ.get('PI_TG_SPEECH_INSTANCE') or hashlib.sha256(os.fsencode(Path(sys.prefix).resolve())).hexdigest()[:12]
+if not re.fullmatch(r'[0-9a-f]{12}', INSTANCE): raise ValueError('Invalid speech instance')
 GOOGLE_ENABLED=Path('/etc/pi-web-speech')/INSTANCE/'enabled'
 GOOGLE_SOCKET=Path('/run')/('pi-web-gacrux-'+INSTANCE+'.sock')
 SLOT=asyncio.Semaphore(1)

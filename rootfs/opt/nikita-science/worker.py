@@ -115,11 +115,13 @@ class Worker:
         self.image = image
         self.lock = asyncio.Lock()
         self.scopes = OrderedDict()
-        self.allowed_uid = pwd.getpwnam('pi-nikita').pw_uid
 
-    def directory(self, scope):
+    def directory(self, scope, transport):
         if not isinstance(scope, str) or not re.fullmatch(r'[0-9a-f]{32}', scope):
             raise ValueError('Invalid server-generated computation scope')
+        # Never derive transport identity from request JSON. Keep legacy directory names.
+        if transport == 'pi-tg-dim': scope = 'dim-' + scope
+        elif transport != 'pi-nikita': raise ValueError('Unknown transport')
         now = time.monotonic()
         for key, touched in list(self.scopes.items()):
             if now-touched > 1800:
@@ -191,13 +193,13 @@ class Worker:
             'note': 'Only this executed code/output is verified; numerical results are not mathematical proof. Files persist for this turn only (up to 30 minutes); no Telegram file delivery.'}
         return result
 
-    async def handle(self, request):
+    async def handle(self, request, transport):
         if not isinstance(request, dict) or set(request)-{'scope','action','code','seconds','arxiv_id','format'}:
             raise ValueError('Invalid scientific tool fields')
         action = request.get('action')
         if action not in ('python','download','files'):
             raise ValueError('action must be download, python or files')
-        directory = self.directory(request.get('scope'))
+        directory = self.directory(request.get('scope'), transport)
         if action == 'python':
             return await self.run(directory, request.get('code'), request.get('seconds', 90))
         if action == 'download':
@@ -208,8 +210,9 @@ class Worker:
         try:
             peer = writer.get_extra_info('socket').getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
             _, uid, _ = struct.unpack('3i', peer)
-            if uid != self.allowed_uid:
-                raise ValueError('Scientific worker is restricted to the Nikita transport UID')
+            transport = pwd.getpwuid(uid).pw_name
+            if transport not in ('pi-nikita','pi-tg-dim'):
+                raise ValueError('Scientific worker requires an authorized transport UID')
             raw = await asyncio.wait_for(reader.readline(), 5)
             if len(raw) > 140000:
                 raise ValueError('Request too large')
@@ -217,7 +220,7 @@ class Worker:
             if self.lock.locked():
                 raise ValueError('Scientific worker is busy; do not repeatedly poll, answer or retry once later')
             async with self.lock:
-                result = await self.handle(request)
+                result = await self.handle(request, transport)
             log.info(json.dumps({'event':'science_result', 'action':request.get('action'),
                 'scope':request.get('scope'), 'ok':result.get('ok'), 'execution_id':result.get('execution_id'),
                 'code_sha256':result.get('code_sha256'), 'elapsed_seconds':result.get('elapsed_seconds'),
@@ -237,7 +240,7 @@ async def main():
     cleanup_containers()
     ROOT.mkdir(parents=True, exist_ok=True)
     for item in ROOT.iterdir():
-        if re.fullmatch(r'[0-9a-f]{32}', item.name) and item.is_dir() and not item.is_symlink():
+        if re.fullmatch(r'(?:dim-)?[0-9a-f]{32}', item.name) and item.is_dir() and not item.is_symlink():
             shutil.rmtree(item)
         elif item.name.startswith('.download-') and item.is_file():
             item.unlink()
@@ -245,6 +248,7 @@ async def main():
     Path(SOCKET).unlink(missing_ok=True)
     server = await asyncio.start_unix_server(worker.connection, path=SOCKET, limit=150000)
     os.chown(SOCKET, 0, pwd.getpwnam('pi-nikita').pw_gid); os.chmod(SOCKET,0o660)
+    subprocess.run(['/usr/bin/setfacl','-m','u:pi-tg-dim:rw-',SOCKET],check=True)
     log.info('Scientific worker ready with immutable image %s', worker.image)
     async with server:
         await server.serve_forever()

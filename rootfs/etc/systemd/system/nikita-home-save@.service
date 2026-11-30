@@ -7,9 +7,11 @@ UMask=0077
 PrivateTmp=yes
 PrivateNetwork=yes
 ProtectSystem=strict
-ProtectHome=yes
+ProtectHome=tmpfs
+# Only the native provider store, never the rest of the owner home.
+BindReadOnlyPaths=-/root/.pi/agent/auth.json
 ReadWritePaths=/var/lib/nikita-home-save
-InaccessiblePaths=/etc/ssh /etc/letsencrypt /etc/shadow /etc/gshadow /root
+InaccessiblePaths=/etc/ssh /etc/letsencrypt /etc/shadow /etc/gshadow
 NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE
 Nice=10

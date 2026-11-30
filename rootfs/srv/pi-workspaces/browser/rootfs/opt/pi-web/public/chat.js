@@ -2380,7 +2380,7 @@ function makeResizable(el, minW, minH, onDone, anchorBottomLeft = false) {
   async function mpopOpen() {
     const p = $('mPop');
     if (!p) return;
-    if (!modelList && !(await mpopLoad())) {
+    if (!(await mpopLoad())) {
       toast('Chat access key required');
       return;
     }

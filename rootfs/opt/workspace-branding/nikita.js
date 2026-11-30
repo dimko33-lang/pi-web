@@ -47,6 +47,7 @@ function readerTools(order) {
   const q=s=>document.querySelector(s), panel='https://@@PANEL_HOST@@', chat=!!q('#chatMsgs'), profiles=q('#profile-tabs'), salon=q('.salon-nav');
   if((!chat&&!profiles&&!salon)||q('#nika-global'))return;
   const items=[['nikita',''],['Pi Web','piwep'],['CurveLab','curvelab'],['ARRI','arri'],['LightCone','lightcone'],['Soul Lake','lake'],['My Simeiz','moisimeiz'],['Salon Niki','salon_nikita'],['My DM','owner_dm'],['Other DMs','guest_dm'],['Alexey Belykh','individual'],['Notes','notes'],['LC','lc'],['DB','db']];
+  if(profiles && (new URLSearchParams(location.search).get('account')||'nikita')==='nikita')items.splice(items.findIndex(([,id])=>id==='notes'),0,['@@SECOND_DM_LABEL@@','individual_2']);
   const root=document.documentElement,bar=document.createElement('div'),nav=document.createElement('nav'),actions=document.createElement('div'),toggle=document.createElement('a');
   bar.id='nika-global'; nav.ariaLabel='Navigation'; actions.className='nika-actions';if(!chat)bar.append(nav);bar.append(actions);bar.classList.toggle('corner-only',chat);actions.append(toggle);document.body.prepend(bar);
   const style=document.createElement('style');style.textContent=`
@@ -65,7 +66,7 @@ function readerTools(order) {
   const source=profiles||salon; const original=label=>Array.from(source?.querySelectorAll('a')||[]).find(a=>a.textContent.trim().toLowerCase()===label.toLowerCase());
   function fallback(id){if(!id)return panel+'/profiles';if(id==='notes')return panel+'/go/hub';if(id==='lc'||id==='db')return panel+'/go/'+(id==='lc'?'lightcone':'debri');return panel+'/go/hub?chat='+id;}
   // Only the Salon shell owns in-place history navigation. Profile tabs are settings controls.
-  const historyLink=(label,id)=>profiles && items.slice(1,11).some(item=>item[1]===id) ? Array.from(profiles.querySelectorAll('a.nav-button')).find(a=>a.textContent.trim().toLowerCase()===label.toLowerCase()) : salon&&location.pathname.startsWith('/nikita/')&&id?original(label):null;
+  const historyLink=(label,id)=>profiles && id && !['notes','lc','db'].includes(id) ? Array.from(profiles.querySelectorAll('a.nav-button')).find(a=>a.textContent.trim().toLowerCase()===label.toLowerCase()) : salon&&location.pathname.startsWith('/nikita/')&&id?original(label):null;
   if(!chat)new ResizeObserver(()=>root.style.setProperty('--nika-nav-height',bar.offsetHeight+'px')).observe(bar);
   const links=(chat?[]:items).map(([label,id])=>{const a=document.createElement('a');a.textContent=label;a.referrerPolicy='no-referrer';a.href=fallback(id);if(nav.childElementCount)nav.append(' ');nav.append(a);a.onclick=e=>{const orig=historyLink(label,id);if(orig&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey){e.preventDefault();orig.click();}};return a;});
   function sync(){if(chat)return;items.forEach(([label,id],i)=>{const orig=historyLink(label,id),a=links[i];a.href=profiles&&!id?(q('#salon-link')?.href||panel+'/go/hub').replace(/([?&]chat=)dm_[0-9]+(?=&|$)/,'$1individual'):orig?.href||fallback(id);const active=profiles?(!id||orig?.hasAttribute('aria-current')):original(label)?.hasAttribute('aria-current');if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});}

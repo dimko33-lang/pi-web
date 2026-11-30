@@ -1,10 +1,12 @@
 """Read Nikita panel model/thinking for each Telegram turn; never copy credentials."""
 import asyncio
 import json
+import os
 from pathlib import Path
 
-PANEL = Path('/srv/pi-workspaces/nikita/rootfs/opt/pi-web')
-PANEL_HOME = Path('/srv/pi-workspaces/nikita/rootfs/root')
+# One service process per account; only the service selects the panel and HOME.
+PANEL = Path(os.environ.get('PI_TG_PANEL', '/srv/pi-workspaces/nikita/rootfs/opt/pi-web'))
+PANEL_HOME = Path.home() if os.getenv('PI_TG_PANEL') else Path('/srv/pi-workspaces/nikita/rootfs/root')
 DEFAULT_MODEL = 'openai/gpt-6.1-sol'
 
 
@@ -81,11 +83,11 @@ async def thinking_metadata(model, pi_bin, panel=PANEL):
     if package is None:
         raise ValueError('Не удалось определить установленный Pi.')
     request = {'sdkEntry': str(package/'dist/index.js'),
-               'cwd': str(panel.parent/'projects'),
+               'cwd': os.environ.get('PI_TG_STATE', str(panel.parent/'projects')),
                'agentDir': str(PANEL_HOME/'.pi/agent'),
                'modelId': model, 'operation': 'thinking'}
     proc = await asyncio.create_subprocess_exec(
-        '/usr/local/bin/node', str(panel/'server/pi-context-reader.mjs'),
+        '/usr/local/bin/node', str((panel/'server/pi-context-reader.mjs').resolve()),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL)
     try:

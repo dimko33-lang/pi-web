@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 export default function (pi: ExtensionAPI) {
   // An explicit forced string, including empty, bypasses Pi's fallback and cwd sections.
   // The broker assigns 'owner' only to the owner's private DM, never to a group.
-  if (process.env.NIKITA_ROLE === 'owner') {
-    const dir = '/run/nikita-owner-json'; let ticket = '';
+  if (process.env.NIKITA_ROLE === 'owner' || process.env.PI_TG_INSPECTION) {
+    const dir = process.env.PI_TG_INSPECTION || '/run/nikita-owner-json'; let ticket = '';
     pi.on('before_agent_start', event => {
       ticket = '';
       if (String(event.prompt).trim().toLowerCase() !== 'ok') return;

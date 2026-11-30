@@ -7,6 +7,7 @@ import pwd
 import signal
 import socket
 import struct
+import subprocess
 
 LIMIT = asyncio.Semaphore(2)
 
@@ -15,13 +16,14 @@ async def handle(reader, writer):
     try:
         peer = writer.get_extra_info('socket').getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
         _, uid, _ = struct.unpack('3i', peer)
-        if uid not in (0, pwd.getpwnam('pi-nikita').pw_uid):
+        browser = uid == pwd.getpwnam('pi-browser').pw_uid
+        if not browser and uid != 0 and pwd.getpwuid(uid).pw_name not in ('pi-nikita','pi-tg-dim'):
             raise ValueError('Not authorized')
         request = await asyncio.wait_for(reader.readline(), 5)
         if len(request) > 8192:
             raise ValueError('Web request is too large')
         data = json.loads(request)
-        if data.get('action') not in ('web_search', 'web_read'):
+        if (browser and data.get('action') != 'web_read') or data.get('action') not in ('web_search', 'web_read'):
             raise ValueError('Unknown web action')
         async with LIMIT:
             proc = await asyncio.create_subprocess_exec(
@@ -52,6 +54,11 @@ async def main():
     address.unlink(missing_ok=True)
     server = await asyncio.start_unix_server(handle, str(address), limit=10000)
     address.chmod(0o660)
+    # Grant only traversal and access to this socket, never membership in the Telegram group.
+    subprocess.run(['/usr/bin/setfacl', '-m', 'u:pi-browser:--x', str(address.parent)], check=True)
+    subprocess.run(['/usr/bin/setfacl', '-m', 'u:pi-browser:rw-', str(address)], check=True)
+    subprocess.run(['/usr/bin/setfacl','-m','u:pi-tg-dim:--x',str(address.parent)],check=True)
+    subprocess.run(['/usr/bin/setfacl','-m','u:pi-tg-dim:rw-',str(address)],check=True)
     async with server:
         await server.serve_forever()
 
