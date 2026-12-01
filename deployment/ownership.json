@@ -5,6 +5,11 @@
       "mode": "0755",
       "user": "root"
     },
+    "etc/curvelab-route": {
+      "group": "root",
+      "mode": "0755",
+      "user": "root"
+    },
     "etc/nginx": {
       "group": "root",
       "mode": "0755",
@@ -31,11 +36,6 @@
       "user": "root"
     },
     "etc/nikita-home-save": {
-      "group": "root",
-      "mode": "0755",
-      "user": "root"
-    },
-    "etc/nikita-project-route": {
       "group": "root",
       "mode": "0755",
       "user": "root"
@@ -106,11 +106,6 @@
       "user": "root"
     },
     "opt/nikita-image": {
-      "group": "root",
-      "mode": "0755",
-      "user": "root"
-    },
-    "opt/nikita-project-runtime": {
       "group": "root",
       "mode": "0755",
       "user": "root"
@@ -337,6 +332,11 @@
     }
   },
   "files": {
+    "etc/curvelab-route/upstream.conf": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "etc/nginx/conf.d/00-map-size.conf": {
       "group": "root",
       "mode": "0644",
@@ -367,6 +367,16 @@
       "mode": "0644",
       "user": "root"
     },
+    "etc/nginx/sites-available/arri-film": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/nginx/sites-available/curvelab-editor": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "etc/nginx/sites-available/instance-site-reader": {
       "group": "root",
       "mode": "0644",
@@ -382,19 +392,19 @@
       "mode": "0644",
       "user": "root"
     },
-    "etc/nginx/sites-available/project-app": {
-      "group": "root",
-      "mode": "0644",
-      "user": "root"
-    },
-    "etc/nginx/sites-available/project-static": {
-      "group": "root",
-      "mode": "0644",
-      "user": "root"
-    },
     "etc/nginx/sites-available/restore-acme": {
       "group": "root",
       "mode": "0644",
+      "user": "root"
+    },
+    "etc/nginx/sites-enabled/arri-film": {
+      "group": "root",
+      "mode": "0777",
+      "user": "root"
+    },
+    "etc/nginx/sites-enabled/curvelab-editor": {
+      "group": "root",
+      "mode": "0777",
       "user": "root"
     },
     "etc/nginx/sites-enabled/instance-site-reader": {
@@ -408,16 +418,6 @@
       "user": "root"
     },
     "etc/nginx/sites-enabled/pi-web-public": {
-      "group": "root",
-      "mode": "0777",
-      "user": "root"
-    },
-    "etc/nginx/sites-enabled/project-app": {
-      "group": "root",
-      "mode": "0777",
-      "user": "root"
-    },
-    "etc/nginx/sites-enabled/project-static": {
       "group": "root",
       "mode": "0777",
       "user": "root"
@@ -452,11 +452,6 @@
       "mode": "0644",
       "user": "root"
     },
-    "etc/nikita-project-route/upstream.conf": {
-      "group": "root",
-      "mode": "0644",
-      "user": "root"
-    },
     "etc/pi-web-speech/@@INSTANCE@@/worker.py": {
       "group": "root",
       "mode": "0644",
@@ -470,6 +465,31 @@
     "etc/sudoers.d/pi-browser-launch": {
       "group": "root",
       "mode": "0440",
+      "user": "root"
+    },
+    "etc/systemd/system/curvelab-deps.socket": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/curvelab-deps@.service": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/curvelab-editor.service": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/curvelab-runner.socket": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/curvelab-runner@.service": {
+      "group": "root",
+      "mode": "0644",
       "user": "root"
     },
     "etc/systemd/system/nikita-history-view.service": {
@@ -493,26 +513,6 @@
       "user": "root"
     },
     "etc/systemd/system/nikita-image.service": {
-      "group": "root",
-      "mode": "0644",
-      "user": "root"
-    },
-    "etc/systemd/system/nikita-project-deps.socket": {
-      "group": "root",
-      "mode": "0644",
-      "user": "root"
-    },
-    "etc/systemd/system/nikita-project-deps@.service": {
-      "group": "root",
-      "mode": "0644",
-      "user": "root"
-    },
-    "etc/systemd/system/nikita-project-runner.socket": {
-      "group": "root",
-      "mode": "0644",
-      "user": "root"
-    },
-    "etc/systemd/system/nikita-project-runner@.service": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -712,7 +712,7 @@
       "mode": "0644",
       "user": "root"
     },
-    "etc/systemd/system/srv-nikita\\x2dprojects-workspace.mount": {
+    "etc/systemd/system/srv-nikita\\x2dprojects-curvelab.mount": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -752,7 +752,7 @@
       "mode": "0644",
       "user": "root"
     },
-    "etc/systemd/system/tg-agent.service.d/46-static-site.conf": {
+    "etc/systemd/system/tg-agent.service.d/46-arri-site.conf": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -778,6 +778,21 @@
       "user": "root"
     },
     "etc/tmpfiles.d/pi-tg-panel-dim.conf": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "opt/curvelab-runner-runtime/Dockerfile": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "opt/curvelab-runner-runtime/package-lock.json": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "opt/curvelab-runner-runtime/package.json": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -808,11 +823,6 @@
       "user": "root"
     },
     "opt/nikita-image/requirements.lock": {
-      "group": "root",
-      "mode": "0644",
-      "user": "root"
-    },
-    "opt/nikita-project-runtime/Dockerfile": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -1297,6 +1307,11 @@
       "mode": "0644",
       "user": "root"
     },
+    "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/openai-account.ts": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/owner-request-inspection.ts": {
       "group": "root",
       "mode": "0644",
@@ -1697,37 +1712,42 @@
       "mode": "0777",
       "user": "root"
     },
+    "usr/local/bin/pi-openai": {
+      "group": "root",
+      "mode": "0777",
+      "user": "root"
+    },
+    "usr/local/lib/curvelab-deps.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/curvelab-http-relay.cjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/curvelab-relay.cjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/curvelab-release.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/curvelab-runner.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "usr/local/lib/nikita-history-view.py": {
       "group": "root",
       "mode": "0644",
       "user": "root"
     },
     "usr/local/lib/nikita-home-save.py": {
-      "group": "root",
-      "mode": "0644",
-      "user": "root"
-    },
-    "usr/local/lib/nikita-project-deps.py": {
-      "group": "root",
-      "mode": "0644",
-      "user": "root"
-    },
-    "usr/local/lib/nikita-project-http-relay.cjs": {
-      "group": "root",
-      "mode": "0644",
-      "user": "root"
-    },
-    "usr/local/lib/nikita-project-relay.cjs": {
-      "group": "root",
-      "mode": "0644",
-      "user": "root"
-    },
-    "usr/local/lib/nikita-project-release.py": {
-      "group": "root",
-      "mode": "0644",
-      "user": "root"
-    },
-    "usr/local/lib/nikita-project-runner.py": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -1752,6 +1772,11 @@
       "mode": "0644",
       "user": "root"
     },
+    "usr/local/lib/pi-owner-auth/pi-openai.mjs": {
+      "group": "root",
+      "mode": "0755",
+      "user": "root"
+    },
     "usr/local/lib/pi-owner-auth/resolve.mjs": {
       "group": "root",
       "mode": "0644",
@@ -1767,12 +1792,37 @@
       "mode": "0644",
       "user": "root"
     },
+    "usr/local/lib/pi-telegram/engine/agent_runtime.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-telegram/engine/agent_tools.ts": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "usr/local/lib/pi-telegram/engine/bound_account.py": {
       "group": "root",
       "mode": "0644",
       "user": "root"
     },
     "usr/local/lib/pi-telegram/engine/config.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-telegram/engine/reply_delivery.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-telegram/engine/tool-policy.json": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-telegram/engine/tool_policy.py": {
       "group": "root",
       "mode": "0644",
       "user": "root"

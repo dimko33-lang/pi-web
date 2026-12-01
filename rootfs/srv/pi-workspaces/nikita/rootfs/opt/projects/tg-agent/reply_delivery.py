@@ -66,7 +66,18 @@ async def deliver_reply(client, chat_id, source_id, text, *, force_article=False
     if type(source_id) is not int or source_id <= 0:
         raise ValueError('A genuine incoming Telegram message ID is required')
     from public_site import allowed_destination, should_publish, publish, link_message
-    from conversation_profiles import SALON_CHAT_ID
+    from conversation_profiles import CURVELAB_CHAT_ID, SALON_CHAT_ID
+    if chat_id == CURVELAB_CHAT_ID and (force_article or units(text) > 3900 or should_publish(chat_id, text)):
+        # Keep the whole answer on Telegram. Split only at safe Markdown boundaries.
+        # The native sender can attach a rejected part as Markdown; never give it a Notes publisher.
+        from showcase_reply import deliver_showcase
+        parts = article_parts(text, force=True) or [text]
+        try:
+            for part in parts:
+                last_id = confirmed(await deliver_showcase(client, chat_id, source_id, part, force_article=True))
+        except Exception as exc:
+            raise DeliveryUncertain('CurveLab reply delivery failed or is uncertain; not resending') from exc
+        return last_id
     if chat_id == SALON_CHAT_ID:
         from showcase_reply import deliver_showcase
         async def notes_link(peer, source, answer):

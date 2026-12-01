@@ -6,7 +6,7 @@ from install_config import APP,B,DATA,META,RELEASE,STATE,TG,catalog,domain_name,
 from prepare import REPO,bindings,load,stage,verify
 from pack_release import selected
 
-VERSION='0.16.0'; S=P(STATE); CL='/srv/nikita-projects/workspace'; MOUNT='srv-nikita\\x2dprojects-workspace.mount'; NODE='v22.23.4'; ENV={**os.environ,'PATH':'/opt/node22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','DEBIAN_FRONTEND':'noninteractive','PIP_DISABLE_PIP_VERSION_CHECK':'1','npm_config_update_notifier':'false'}
+VERSION='0.16.1'; S=P(STATE); CL='/srv/nikita-projects/curvelab'; MOUNT='srv-nikita\\x2dprojects-curvelab.mount'; NODE='v22.23.4'; ENV={**os.environ,'PATH':'/opt/node22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','DEBIAN_FRONTEND':'noninteractive','PIP_DISABLE_PIP_VERSION_CHECK':'1','npm_config_update_notifier':'false'}
 DEFER={'tg-agent.service','nikita-salon-history.timer','nikita-salon-piwep.timer'}
 
 def run(*argv,env=None,cwd=None,out=False):
@@ -41,7 +41,7 @@ def preflight():
     if shutil.disk_usage('/').free<18*1024**3:raise ValueError('At least 18 GiB free on the root volume required')
     reserved=[RELEASE,CL,'/srv/pi-workspaces','/srv/nikita-projects','/root/PiWebRuntime','/etc/nginx','/etc/letsencrypt','/etc/pi-web-instance','/usr/local/bin/node','/usr/local/bin/pi','/var/lib/docker','/etc/curvelab-editor.env']
     manifest=load(META/'source.json');reserved += ['/'+k.split('/')[0]+'/'+k.split('/')[1] for k in manifest['files'] if k.startswith('opt/') and '@@' not in k];reserved+=['/opt/node22','/opt/nikita-web-venv','/opt/nikita-web-browsers','/opt/pi-browsers'];reserved+=['/'+k for k in (*manifest['files'],*manifest['links']) if '@@' not in k]
-    reserved += ['/var/lib/pi-telegram-accounts','/usr/local/lib/pi-telegram','/usr/local/lib/pi-owner-auth','/var/lib/nikita-project-sandbox','/var/lib/pi-browser-admin','/var/lib/nikita-home-save','/etc/pi-web-speech','/opt/nikita-circle-reserve','/etc/nikita-project-route','/var/lib/nikita-publications','/var/lib/nikita-salon-history','/var/lib/nikita-salon-piwep','/var/lib/nikita-science','/var/lib/nikita-image']
+    reserved += ['/var/lib/pi-telegram-accounts','/usr/local/lib/pi-telegram','/usr/local/lib/pi-owner-auth','/var/lib/curvelab-sandbox','/var/lib/pi-browser-admin','/var/lib/nikita-home-save','/etc/pi-web-speech','/opt/nikita-circle-reserve','/etc/curvelab-route','/var/lib/nikita-publications','/var/lib/nikita-salon-history','/var/lib/nikita-salon-piwep','/var/lib/nikita-science','/var/lib/nikita-image']
     reserved += [str(p) for pattern in ('/opt/pi-web-*','/var/lib/nikita-*','/var/www/pi-web-*','/home/*/PiWebRuntime','/etc/systemd/system/*nikita*','/etc/systemd/system/pi-web-*') for p in P('/').glob(pattern[1:])]
     collisions=sorted(set(p for p in reserved if os.path.lexists(p)))
     if collisions:raise ValueError('Not a clean host. Existing path preserved: '+collisions[0])
@@ -65,7 +65,7 @@ def accounts():
     run('usermod','-a','-G','pi-tools','pi-nikita')
 
 def volume():
-    image=directory('/var/lib/nikita-project-sandbox',0o700)/'project.ext4';directory(CL,0o700)
+    image=directory('/var/lib/curvelab-sandbox',0o700)/'project.ext4';directory(CL,0o700)
     if not image.exists():
         temp=image.with_suffix('.new');temp.unlink(missing_ok=True)
         with temp.open('xb') as f:f.truncate(3*1024**3)
@@ -85,19 +85,14 @@ def copy_payload(v):
         for n,info in sorted(acl['dirs'].items(),key=lambda p:p[0].count('/')):
             info=principal(n,info);p=P('/')/sub(n,v)
             if not p.exists():directory(p,int(info['mode'],8),info['user'],info['group'])
-        cpus=max(1,min(4,len(os.sched_getaffinity(0)),int(run('docker','info','--format','{{.NCPU}}',out=True))))
         for n,item in mf['files'].items():
             dest=P('/')/sub(n,v);info=principal(n,acl['files'][n]);data=(tree/sub(n,v)).read_bytes()
-            if ((n.endswith('/46-static-site.conf') and v['ARRI_PEER']=='0') or (n.endswith('/47-pi-web-site.conf') and v['PROJECT_PEER']=='0')):data=b'[Service]\n# No publishing mount without an explicitly bound group.\n'
+            if ((n.endswith('/46-arri-site.conf') and v['ARRI_PEER']=='0') or (n.endswith('/47-pi-web-site.conf') and v['PROJECT_PEER']=='0')):data=b'[Service]\n# No publishing mount without an explicitly bound group.\n'
             if n.startswith('etc/nginx/sites-available/'):
                 data=re.sub(rb'/etc/letsencrypt/live/[^/\s]+/',b'/etc/letsencrypt/live/pi-web-instance/',data)
             if n=='etc/nginx/snippets/nikita-public-site.conf' and v['ACCOUNT_ID']=='0':
                 assert data.count(b'/messages/user0.json;')==1
                 data=data.replace(b'/messages/user0.json;',b'/messages/unbound.json;')
-            if n=='opt/nikita-science/worker.py':
-                for arg in (b'--cpus=4',b'OPENBLAS_NUM_THREADS=4',b'OMP_NUM_THREADS=4'):
-                    if data.count(arg)!=1:raise ValueError('Unexpected science resource contract')
-                    data=data.replace(arg,arg[:-1]+str(cpus).encode())
             write(dest,data,int(item['mode'],8),info['user'],info['group'])
         for n,target in mf['links'].items():
             p=P('/')/sub(n,v);to=sub(target,v);p.parent.mkdir(parents=True,exist_ok=True)
@@ -107,7 +102,7 @@ def copy_payload(v):
     if default.is_symlink() and default.resolve()==P('/etc/nginx/sites-available/default'):default.unlink()
     write('/etc/nginx/conf.d/01-instance-hostnames.conf','server_names_hash_bucket_size 256;\n',0o644)
     P(CL).chmod(0o700)  # Container UID 1000 is not an authority on the host.
-    directory(CL+'/work',0o700,'1000','1000');directory('/etc/nikita-project-route',0o750,'root','www-data')
+    directory(CL+'/work',0o700,'1000','1000');directory('/etc/curvelab-route',0o750,'root','www-data')
 
 def init_state(cfg):
     directory('/etc/pi-web-instance',0o711);directory('/etc/pi-web-instance/legacy-articles',0o700)
@@ -118,7 +113,7 @@ def init_state(cfg):
         write(P(DATA).parent/name,(P(APP)/name).read_bytes(),0o644)
     for suffix in ('root','root/.pi','root/.pi/agent'):directory('/srv/pi-workspaces/nikita/rootfs/'+suffix,0o700,'pi-nikita','pi-nikita')
     for n in ('users','workspaces','home','home/.pi/agent','backups','last-good','testing','pi-sessions'):directory(TG+'/'+n,0o700,'pi-nikita','pi-nikita')
-    for n in ('var/lib/nikita-publications','var/lib/nikita-salon-history','var/lib/nikita-salon-piwep','var/lib/nikita-live-archive/messages','var/www/pi-web-public','srv/nikita-projects/static/public'):directory('/'+n,0o755,'pi-nikita','pi-nikita')
+    for n in ('var/lib/nikita-publications','var/lib/nikita-salon-history','var/lib/nikita-salon-piwep','var/lib/nikita-live-archive/messages','var/www/pi-web-public','srv/nikita-projects/arri/public'):directory('/'+n,0o755,'pi-nikita','pi-nikita')
     for k in ('ARRI_PEER','PROJECT_PEER'):
         if cfg['bindings'][k]:directory(TG+'/workspaces/'+cfg['bindings'][k]+'/site',0o700,'pi-nikita','pi-nikita')
     run('systemd-tmpfiles','--create','/etc/tmpfiles.d/nikita-owner-json.conf','/etc/tmpfiles.d/pi-tg-panel-dim.conf')
@@ -133,7 +128,7 @@ def init_state(cfg):
         assert link.resolve()==target
     # Isolate the editable original checkout from the root-owned Dim runtime, as on the reference.
     for name in load(META/'reference-defaults.json')['sharedTelegramFiles']:
-        write(engine/name,(P(TG)/name).read_bytes(),0o644)
+        if not (engine/name).exists():write(engine/name,(P(TG)/name).read_bytes(),0o644)
     for name in [*load(META/'reference-defaults.json')['sharedTelegramFiles'],'config.py','bound_account.py','venv','media-decoder','mathrender','working-rules.md']:
         link=P(ds)/name;target=P(dp)/name if name=='working-rules.md' else engine/name
         if not link.is_symlink():link.symlink_to(target)
@@ -177,7 +172,7 @@ def runtimes(v):
             while chunk:=f.read(1024*1024):h.update(chunk)
         if h.hexdigest()!=meta['sha256']:raise ValueError('Installed binary mismatch: '+str(path))
     science='pi-web-science:'+VERSION;run('docker','build','-t',science,'/opt/nikita-science');write('/opt/nikita-science/image-id',run('docker','image','inspect','--format','{{.Id}}',science,out=True),0o644)
-    run('docker','build','-t','nikita-project-runtime:stage','/opt/nikita-project-runtime');run('systemctl','daemon-reload')
+    run('docker','build','-t','curvelab-project-runtime:stage','/opt/curvelab-runner-runtime');run('systemctl','daemon-reload')
 
 def certificates(v):
     names=sorted({v[k] for k in ('PANEL_HOST','SITE_HOST','SITE_WWW','PUBLIC_HOST','EDITOR_HOST','EDITOR_WWW','ARRI_HOST')});cert=P('/etc/letsencrypt/live/pi-web-instance');tls=os.environ.get('PI_WEB_TLS','acme')

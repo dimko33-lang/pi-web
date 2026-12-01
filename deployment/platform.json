@@ -21,14 +21,15 @@
     "util-linux": "2.39.3-9ubuntu6.6"
   },
   "unitStates": {
+    "curvelab-deps.socket": "enabled",
+    "curvelab-deps@.service": "static",
+    "curvelab-editor.service": "disabled",
+    "curvelab-runner.socket": "enabled",
+    "curvelab-runner@.service": "static",
     "nikita-history-view.socket": "enabled",
     "nikita-home-save.socket": "enabled",
     "nikita-home-save@.service": "static",
     "nikita-image.service": "enabled",
-    "nikita-project-deps.socket": "enabled",
-    "nikita-project-deps@.service": "static",
-    "nikita-project-runner.socket": "enabled",
-    "nikita-project-runner@.service": "static",
     "nikita-reader-door.service": "static",
     "nikita-reader-door.socket": "enabled",
     "nikita-restart.service": "static",
@@ -49,11 +50,14 @@
     "pi-web-gacrux-@@INSTANCE@@@.service": "static",
     "pi-web-heygen-@@INSTANCE@@.socket": "enabled",
     "pi-web-heygen-@@INSTANCE@@@.service": "static",
-    "srv-nikita\\x2dprojects-workspace.mount": "enabled",
+    "srv-nikita\\x2dprojects-curvelab.mount": "enabled",
     "tg-agent.service": "enabled",
     "var-lib-nikita\\x2dscience-work.mount": "static"
   },
   "users": {
+    "curvelab-editor": {
+      "home": "/opt/curvelab-editor"
+    },
     "nikita-image": {
       "home": "/home/nikita-image",
       "primaryGroup": "nikita-image",

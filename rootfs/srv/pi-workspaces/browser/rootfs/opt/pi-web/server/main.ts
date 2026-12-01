@@ -33,6 +33,7 @@ import { piContextStatus } from './pi-context.ts';
 import { ChatThinking, chatThinking } from './chat-thinking.ts';
 import { createConversationProfiles } from './conversation-profiles.ts';
 import { createOwnerRequestInspection } from './owner-request-inspection.ts';
+import { createOpenAIAccountRouter } from './openai-account.ts';
 import { getSession, setSession, getMessages, pushMessage, pushNote, updateLastAgent, clearMessages, fillMessages, restoreMessage, deleteMessage, deleteMessageByMatch, deleteMessageByAt, wipeAllMessages } from './history.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -472,6 +473,8 @@ app.post('/api/chat/open', requireAuth, (req, res) => {
 });
 
 /* MODEL SELECTION: catalog availability and the actual execution model. */
+app.use('/api/openai/account', createOpenAIAccountRouter(isBusy));
+
 app.get('/api/chat/models', requireAuth, async (req, res) => {
   const status=await terminalCatalog().catch(()=>null);
   res.setHeader('Cache-Control', 'no-store');

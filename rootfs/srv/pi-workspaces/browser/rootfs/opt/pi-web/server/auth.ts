@@ -132,6 +132,10 @@ export function isAuthenticated(req) {
   if (Date.now() > exp) { sessions.delete(sid); saveSessions(); return false; }  return true;
 }
 
+export function hasOwnerSession(req) {
+  return Boolean((PASSWORD || process.env.PI_WEB_PASSWORD_HASH) && req.cookies?.cl_sid && isAuthenticated(req));
+}
+
 export function destroySession(req, res) {
   const sid = req.cookies?.cl_sid;
   if (sid) { sessions.delete(sid); saveSessions(); }

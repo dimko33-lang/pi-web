@@ -23,6 +23,7 @@
   "OWNER_ID": "integer",
   "OWNER_LABEL": "label",
   "PANEL_HOST": "host",
+  "PERSONAL_DM_LABEL": "label",
   "PROJECT_HANDLE": "identifier",
   "PROJECT_PEER": "integer",
   "PROJECT_PEER_SHORT": "derived",

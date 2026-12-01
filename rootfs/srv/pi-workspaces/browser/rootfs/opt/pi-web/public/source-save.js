@@ -4,7 +4,7 @@
   // supplies the archive filename; do not buffer private backups in a Blob.
   const link = document.createElement('a');
   link.className = 'us-save';
-  link.textContent = 'Save';
+  link.textContent = 'Backup';
   link.title = 'Download a private recovery backup';
   link.href = '/api/project/download/source';
   link.download = '';
@@ -16,7 +16,7 @@
     if (pending) { event.preventDefault(); return; }
     clearMarker();
     pending = true;
-    link.textContent = 'Saving…';
+    link.textContent = 'Preparing…';
     link.setAttribute('aria-disabled', 'true');
     const deadline = Date.now() + 310000;
     const poll = setInterval(() => {
@@ -24,7 +24,7 @@
       if (!ready && Date.now() < deadline) return;
       clearInterval(poll);
       pending = false;
-      link.textContent = 'Save';
+      link.textContent = 'Backup';
       link.removeAttribute('aria-disabled');
       if (!ready) window.PiWebNotice?.show('Download not confirmed. Check your browser downloads.');
     }, 400);

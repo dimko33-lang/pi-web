@@ -4,7 +4,7 @@ from pathlib import PurePosixPath
 PANEL='srv/pi-workspaces/browser/rootfs/opt/pi-web/'
 TG='srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/'
 READ_UI={'index.html','app.js','lc-index.html','lc-guest.html','lc-app.js','render.js'}
-JSON={'etc/nikita-home-save/projects.json',PANEL+'models.json',TG+'tool-policy.json'}|{p+n for p in (PANEL,TG+'mathrender/',TG+'media-decoder/','opt/pi-web-runtime/') for n in ('package.json','package-lock.json')}
+JSON={'etc/nikita-home-save/projects.json',PANEL+'models.json',TG+'tool-policy.json','usr/local/lib/pi-telegram/engine/tool-policy.json'}|{p+n for p in (PANEL,TG+'mathrender/',TG+'media-decoder/','opt/pi-web-runtime/','opt/curvelab-runner-runtime/') for n in ('package.json','package-lock.json')}
 
 def check_public_path(name):
     p=PurePosixPath(name)

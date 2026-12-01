@@ -10,6 +10,7 @@ import re
 import secrets
 import sqlite3
 import time
+from telethon import errors, functions, types
 from lightcone_archive import query as archive_query
 from debri_archive import query as debri_archive_query
 from model_settings import (PANEL, selected_settings, personality_snapshot, memory_snapshot,
@@ -324,7 +325,106 @@ class Runtime:
             writer.close()
             await writer.wait_closed()
 
+    async def group_ideas(self, ctx, peer, params, before_edit):
+        operation = params.get('operation')
+        if operation not in ('read', 'edit') or set(params) != ({'operation'} if operation == 'read' else {'operation', 'text'}):
+            raise ValueError('Use read, or edit with the new body text only.')
+        if operation == 'edit' and (ctx.get('group_ideas') != 'edit' or ctx.get('ideas_edit_attempted')):
+            raise ValueError('An edit is not available in this turn. Do not retry an unconfirmed edit.')
+        title = 'Идеи чата'
+        me = (await self.client.get_me(input_peer=True)).user_id
+
+        def snapshot(message):
+            if (message and message.chat_id == peer and message.out and message.sender_id == me and message.pinned
+                    and not message.fwd_from and not getattr(message, 'rich_message', None)
+                    and (not message.media or isinstance(message.media, types.MessageMediaWebPage))):
+                text = message.raw_text or ''
+                if text.partition('\n')[0].strip() == title:
+                    return message.id, text, message.edit_date
+            return None
+
+        if operation == 'read':
+            ctx.pop('ideas_snapshot', None)
+            saved = None
+            async for message in self.client.iter_messages(peer, filter=types.InputMessagesFilterPinned):
+                candidate = snapshot(message)
+                if candidate is not None:
+                    if saved is not None:
+                        raise ValueError('More than one own pin has this title. Keep only one pinned before editing.')
+                    saved = candidate
+            if saved is None:
+                return {'found': False, 'title': title}
+            ctx['ideas_snapshot'] = saved
+            return {'found': True, 'title': title, 'text': saved[1].partition('\n')[2].strip()}
+
+        saved = ctx.get('ideas_snapshot')
+        if saved is None:
+            raise ValueError('Read the pinned ideas in this turn before editing.')
+        body = params['text']
+        if not isinstance(body, str) or not body.strip():
+            raise ValueError('Provide nonempty body text; the tool keeps the title.')
+        new_text = title + '\n\n' + body.strip()
+        if len(new_text.encode('utf-16-le', errors='surrogatepass')) // 2 > 4096:
+            raise ValueError('The pin must fit in one Telegram message (4096 UTF-16 units including the title).')
+        message_id = saved[0]
+        if snapshot(await self.client.get_messages(peer, ids=message_id)) != saved:
+            ctx.pop('ideas_snapshot', None)
+            raise ValueError('The pin changed or was removed. Read it again before proposing an edit.')
+        if new_text == saved[1]:
+            return {'verified': True, 'changed': False}
+        before_edit()
+        ctx['ideas_edit_attempted'] = True
+        try:
+            await self.client.edit_message(peer, message_id, new_text, parse_mode=None, link_preview=False)
+        except errors.MessageEditTimeExpiredError:
+            raise ValueError('Telegram no longer allows editing this message in this chat.') from None
+        except (errors.ChatAdminRequiredError, errors.ChatWriteForbiddenError, errors.MessageAuthorRequiredError):
+            raise ValueError('Telegram refused permission to edit this pin.') from None
+        except errors.MessageNotModifiedError:
+            pass  # Confirm the current text below before reporting success.
+        updated = snapshot(await self.client.get_messages(peer, ids=message_id))
+        if updated is None or updated[1] != new_text:
+            raise ValueError('Telegram did not confirm the revised pin. Read it again; do not retry the edit.')
+        ctx['ideas_snapshot'] = updated
+        return {'verified': True, 'changed': True}
+
+    async def react_to_message(self, ctx, peer, message_id, params, before_change):
+        operation = params.get('operation')
+        emoji = params.get('emoji')
+        instead = params.get('instead_of_reply', False)
+        if (set(params) - {'operation', 'emoji', 'instead_of_reply'} or type(instead) is not bool
+                or (operation == 'remove' and ('emoji' in params or instead))
+                or (operation == 'set' and (not isinstance(emoji, str) or not 1 <= len(emoji) <= 16 or emoji != emoji.strip()))
+                or operation not in ('set', 'remove')):
+            raise ValueError('Set one Telegram emoji or remove your own reaction to the current message.')
+        if ctx.get('reaction_attempted'):
+            raise ValueError('One reaction operation per turn. Do not retry.')
+        if instead and any(ctx.get(key) for key in ('article_attempted', 'image_sent', 'group_delivery')):
+            raise ValueError('A reply was already delivered in this turn.')
+        input_peer = await self.client.get_input_entity(peer)
+        reaction = [types.ReactionEmoji(emoticon=emoji)] if operation == 'set' else None
+        before_change()
+        ctx['reaction_attempted'] = True
+        try:
+            await self.client(functions.messages.SendReactionRequest(peer=input_peer, msg_id=message_id, reaction=reaction))
+        except (errors.ReactionInvalidError, errors.ReactionEmptyError, errors.ReactionsTooManyError, errors.ChatWriteForbiddenError):
+            raise ValueError('Telegram does not allow this reaction in the current chat.') from None
+        message = await self.client.get_messages(peer, ids=message_id)
+        if not message or message.id != message_id or message.chat_id != peer:
+            raise ValueError('Telegram did not confirm the reaction. Do not retry.')
+        chosen = [count.reaction for count in (getattr(getattr(message, 'reactions', None), 'results', None) or [])
+                  if count.chosen_order is not None and not isinstance(count.reaction, types.ReactionPaid)]
+        normalize = lambda value: value.replace('\ufe0f', '').replace('\ufe0e', '')
+        if (reaction is None and chosen) or (reaction is not None and (
+                len(chosen) != 1 or not isinstance(chosen[0], types.ReactionEmoji)
+                or normalize(chosen[0].emoticon) != normalize(emoji))):
+            raise ValueError('Telegram did not confirm the reaction. Do not retry.')
+        ctx['reaction_only'] = instead
+        return {'verified': True, 'reaction': emoji, 'instead_of_reply': instead}
+
     async def dispatch(self, ctx, action, params):
+        if ctx.get('reaction_only'):
+            raise ValueError('The verified reaction is already the complete reply for this turn.')
         if ctx.get('tools_enabled') is False:
             raise ValueError('Tools are disabled for this conversation')
         uid, state = ctx['uid'], self.state(ctx['uid'])
@@ -333,26 +433,40 @@ class Runtime:
         from tool_policy import tools_for, BUILTINS
         role = self.tool_role(uid, ctx.get('channel'), ctx.get('actor_id'))
         project_chat = self.project_runner(uid, ctx.get('channel'))
-        if action == 'project_command' and project_chat:
+        if action == 'curvelab_command' and project_chat:
             command = params.get('command')
             if not isinstance(command,str) or not 0 < len(command.encode()) <= 30000:
                 raise ValueError('Invalid project command')
-            reader, writer = await asyncio.open_unix_connection('/run/nikita-project-runner.sock',limit=200000)
+            reader, writer = await asyncio.open_unix_connection('/run/curvelab-runner.sock',limit=200000)
             try:
                 writer.write(json.dumps({'command':command},ensure_ascii=False).encode()+b'\n'); await writer.drain()
-                result=json.loads(await asyncio.wait_for(reader.readline(),58))
+                result=json.loads(await asyncio.wait_for(reader.readline(),325))
                 if 'error' in result: raise ValueError(result['error'])
                 return result
             finally:
                 writer.close(); await writer.wait_closed()
-        if action not in tools_for(role) or action in BUILTINS:
+        target = ctx.get('image_target') or {}
+        message_id = target.get('reply_to')
+        message_scope = (type(message_id) is int and message_id > 0 and (
+            target.get('chat_id') == -uid and -uid in AUTHORIZED_CHATS if ctx.get('channel')
+            else uid > 0 and target.get('chat_id') == uid))
+        group_ideas = message_scope and ctx.get('channel') and ctx.get('group_ideas') in ('read', 'edit')
+        if action not in tools_for(role, telegram_message=message_scope, telegram_group=group_ideas) or action in BUILTINS:
             raise ValueError('Tool not permitted in this conversation')
         # These tools can send or modify state before the model returns. Commit the
         # no-retry boundary first, even if the tool later fails or times out.
         queue = getattr(self, 'lc_queue', None)
-        target = ctx.get('image_target') or {}
         if queue and target.get('chat_id') == LIGHTCONE_CHAT_ID and (action in ('send_article','generate_image','edit_image','adjust_image') or (action == 'workspace' and params.get('operation') == 'write')):
             queue.forget(target['reply_to'])
+        if action in ('chat_ideas', 'telegram_react'):
+            def before_change():
+                if queue and target['chat_id'] == LIGHTCONE_CHAT_ID:
+                    queue.forget(message_id)
+            # The existing per-chat turn lock and per-turn bridge lock serialize changes.
+            async with asyncio.timeout(25):
+                if action == 'chat_ideas':
+                    return await self.group_ideas(ctx, target['chat_id'], params, before_change)
+                return await self.react_to_message(ctx, target['chat_id'], message_id, params, before_change)
         if action == 'generate_image':
             if ctx.get('channel') and -uid not in AUTHORIZED_CHATS:
                 raise ValueError('Image generation is not available in this conversation')
@@ -553,7 +667,7 @@ class Runtime:
             return {'scheduled':True,'notice':'Restart will be scheduled after your final answer.'}
         raise ValueError('Unknown tool')
 
-    async def run_agent(self, uid, text, attachments=None, channel=False, actor_id=None, background=None, memory=None, memory_state=None, profile=None, addressed_candidate=False, current_message_id=None, telegram_message_id=None, history_photos=None):
+    async def run_agent(self, uid, text, attachments=None, channel=False, actor_id=None, background=None, memory=None, memory_state=None, profile=None, addressed_candidate=False, current_message_id=None, telegram_message_id=None, history_photos=None, group_ideas=None):
         if history_photos is not None and (not channel or history_photos.peer != -uid or not uses_group_windows(profile)):
             raise ValueError('Historical photos require a scoped turn in the same group')
         if profile is None:
@@ -599,6 +713,8 @@ class Runtime:
         ctx['image_sources'] = tuple(p for p in attachments or () if not Path(p).name.startswith('motion-'))
         if type(telegram_message_id) is int and telegram_message_id > 0 and (not channel or -uid in AUTHORIZED_CHATS):
             ctx['image_target'] = {'chat_id': -uid if channel else uid, 'reply_to': telegram_message_id}
+        group_ideas = group_ideas if channel and 'image_target' in ctx else None
+        ctx['group_ideas'] = group_ideas
         self.tokens[token] = ctx
         directory = self.root/'pi-sessions'/self.peer_directory(uid)
         directory.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -625,8 +741,8 @@ class Runtime:
         if note:
             tail_manner = '\n\n[Приписка владельца, не сообщение и не просьба ответить на неё: ' + note + ']'
             log.info('Tail manner applied chat=%s chars=%s', uid, len(note))
-        tool_names = list(tools_for(role))
-        if self.project_runner(uid, channel): tool_names.append('project_command')
+        tool_names = list(tools_for(role, telegram_message='image_target' in ctx, telegram_group=bool(group_ideas)))
+        if self.project_runner(uid, channel): tool_names.append('curvelab_command')
         if role != 'owner':
             args += ['--no-builtin-tools']
         if tail_manner:
@@ -658,10 +774,12 @@ class Runtime:
         env.pop('NIKITA_SYSTEM_FILE', None)
         if not self.inspection_dm(uid, channel): env.pop('PI_TG_INSPECTION', None)
         env['NIKITA_TOOLS_ENABLED'] = '1' if tools_enabled else '0'
+        env['NIKITA_GROUP_IDEAS'] = group_ideas or ''
+        env['NIKITA_CAN_REACT'] = '1' if 'image_target' in ctx else '0'
         env['NIKITA_SALON_SHOWCASE'] = '1' if channel and -uid == SALON_CHAT_ID else '0'
         env['NIKITA_PI_SITE'] = '1' if channel and -uid == PUBLIC_CHAT_ID else '0'
-        env['NIKITA_STATIC_SITE'] = '1' if channel and -uid == ARRI_CHAT_ID else '0'
-        env['NIKITA_APP_PROJECT'] = '1' if self.project_runner(uid, channel) else '0'
+        env['NIKITA_ARRI_SITE'] = '1' if channel and -uid == ARRI_CHAT_ID else '0'
+        env['NIKITA_CURVELAB_PROJECT'] = '1' if self.project_runner(uid, channel) else '0'
         system_file = None
         if profile and (native_pi or 'basePrompt' in profile or profile.get('baseOn') is False):
             base = profile.get('basePrompt')
@@ -701,6 +819,8 @@ class Runtime:
         try:
             code, result = await complete_turn(history_photos,text,invoke,unavailable='Не удалось открыть это фото из истории для текущего ответа.')
             final, failed, settled, stderr = result.text, result.failed, result.settled, result.stderr
+            if ctx.get('reaction_only'):
+                return '', False
             if ctx.get('article_attempted'):
                 # Explicit article is the terminal answer, including partial/uncertain sends.
                 # Never replay model follow-up text after the tool attempted delivery.
@@ -721,6 +841,8 @@ class Runtime:
                 raise self.bot.provider_error(error)
             return final, ctx['restart']
         except TimeoutError:
+            if ctx.get('reaction_only'):
+                return '', False
             if ctx.get('article_attempted'):
                 return '', ctx['restart']
             if ctx.get('image_sent'):
@@ -954,8 +1076,9 @@ class Runtime:
                         if history_photos: profile_args['history_photos'] = history_photos
                         if addressed_candidate:
                             profile_args['addressed_candidate'] = True
+                        group_ideas = ('read' if getattr(event.message, 'fwd_from',None) else 'edit') if event.is_group else None
                         answer, restart = await self.run_agent(log_uid, prompt+CIRCLE_HINT if circle is not None else prompt+SPOKEN_HINT if speak else prompt, images, channel=True, actor_id=uid,
-                            background=background, memory=memory, memory_state=memory_state,
+                            background=background, memory=memory, memory_state=memory_state, group_ideas=group_ideas,
                             current_message_id=current_message_id, telegram_message_id=event.id, **profile_args)
                     # Never replay a settled turn (including deliberate silence), or
                     # one whose final delivery may already have reached Telegram.
@@ -1095,7 +1218,8 @@ class Runtime:
                     if answer:
                         state.add('assistant',answer)
                         from reply_delivery import deliver_reply
-                        note = await send_spoken(self.client,uid,event.id,answer,mode=speak) if speak else None
+                        note = await send_circle(self.client,uid,event.id,answer) if circle else await send_spoken(self.client,uid,event.id,answer,mode=speak) if speak else None
+                        if circle and not note: answer = 'Кружок не получился. Отвечаю текстом.\n\n' + answer
                         final_id = note.id if note else await deliver_reply(self.client,uid,event.id,answer)
                         log.info('Reply delivered source_id=%s sent_id=%s chat=%s', event.id, final_id, uid)
                     if restart:

@@ -10,7 +10,7 @@ B='/srv/pi-workspaces/browser/rootfs'
 APP=B+'/opt/pi-web'
 DATA='/srv/pi-workspaces/nikita/rootfs/opt/pi-web/data'
 STATE='/var/lib/pi-web-installer'
-RELEASE='/opt/pi-web-release-0.16.0'
+RELEASE='/opt/pi-web-release-0.16.1'
 DEFAULTS=META/'reference-defaults.json'
 
 def domain_name(domain,ip):
@@ -22,7 +22,7 @@ def domain_name(domain,ip):
     if len(domain)>190 or '.' not in domain or not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',p) for p in domain.split('.')):raise ValueError('Invalid base DNS name')
     return domain
 
-def new_instance(domain,override=None,*,test_label=None):
+def new_instance(domain,override=None):
     schema=load(META/'bindings.json');raw={}; hosts={'SITE_HOST':domain,'SITE_WWW':'www.'+domain,'PANEL_HOST':'panel.'+domain,'EDITOR_HOST':'editor.'+domain,'EDITOR_WWW':'www.editor.'+domain,'ARRI_HOST':'static.'+domain,'PUBLIC_HOST':'pi.'+domain,'FORMER_PANEL_HOST':'panel.'+domain}
     for i,(k,t) in enumerate(schema.items()):
         if t in ('derived','venv-instance'):continue
@@ -31,13 +31,10 @@ def new_instance(domain,override=None,*,test_label=None):
         elif t.startswith('hex'):v=secrets.token_hex(int(t[3:])//2)
         elif t=='secret64':v=secrets.token_hex(32)
         elif t=='access-token':v=secrets.token_urlsafe(32)
-        elif t=='label':v='Private DM' if k=='SECOND_DM_LABEL' else 'Owner'
+        elif t=='label':v={'PERSONAL_DM_LABEL':'Individual DM','SECOND_DM_LABEL':'Private DM'}.get(k,'Owner')
         elif t=='identifier':v='-'  # Not a Telegram handle, avatar or local authority.
         else:raise ValueError('Unexpected binding kind: '+t)
         raw[k]=v
-    # Production uses the reviewed catalog as-is. An unresolved private source cannot be installed.
-    label=next(e['label'] for e in load(DEFAULTS)['catalog'] if e['id']=='individual_dm') or test_label
-    if not isinstance(label,str) or not (0<len(label)<=80 and all(c.isalpha() or c in ' -.' for c in label) and label==label.strip()):raise ValueError('Unresolved personal tab label: use the reviewed package, never invent or omit a tab')
     person=second=None
     if isinstance(override,dict):
         override=override.copy();person=override.pop('PERSONAL_DM_ID',None)
@@ -50,8 +47,8 @@ def new_instance(domain,override=None,*,test_label=None):
     values=bindings(schema,raw)
     names=[values[k] for k in hosts if k!='FORMER_PANEL_HOST']
     if len(names)!=len(set(names)):raise ValueError('TLS virtual hosts must be distinct')
-    identities=[p for p in (person,second,raw['OWNER_ID'],raw['ACCOUNT_ID']) if p]
-    if len(identities)!=len(set(identities)) or label==raw['SECOND_DM_LABEL']:raise ValueError('Duplicate private identity or label')
+    label=values['PERSONAL_DM_LABEL'];identities=[p for p in (person,second,raw['OWNER_ID'],raw['ACCOUNT_ID']) if p]
+    if len(identities)!=len(set(identities)) or label==values['SECOND_DM_LABEL']:raise ValueError('Duplicate private identity or label')
     return {'bindings':raw,'personalLabel':label,'personalPeer':person,'secondPeer':second,'panelPassword':secrets.token_urlsafe(32),'entryKey':secrets.token_urlsafe(32)}
 
 def catalog(cfg):
@@ -102,6 +99,7 @@ def seeds(cfg):
     for e in dc:e.pop('binding',None)
     registry=[dict(key='nikita',label='Nikita',original=True,user='pi-nikita',state='/opt/tg-agent',data=DATA,base=TG+'/working-rules.md',identity=inst+'/nikita-identity.json',inspection='/run/nikita-owner-json',initial={}),dict(key='dim',label='Dim',original=False,user=du,state=ds,data=dp+'/data',base=dp+'/working-rules.md',identity=inst+'/dim-identity.json',inspection='/run/pi-tg-panel-dim',initial={},catalog=dc,projectPeers={},allowedPrivatePeers=[])]
     put(inst+'/telegram-accounts.json',registry,0o640,'root','pi-browser');put(inst+'/nikita-shared','',0o644)
+    put('/etc/curvelab-editor.env','PORT=5080')
     original=source['modelMetadata'];cmd='!/usr/bin/python3 -I /usr/local/lib/pi-owner-auth/client.py '
     for home,user,providers,metadata in [(B+'/root','pi-browser',['openai','deepseek'],True),(TG+'/home','pi-nikita',['openai','deepseek','moonshotai','openrouter'],True),(ds+'/home',du,['openai','deepseek'],False)]:
         put(home+'/.pi/agent/models.json',{'providers':{k:{**(original['providers'].get(k,{}) if metadata else {}),'apiKey':cmd+k} for k in providers}},0o600,user,user)

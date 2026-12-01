@@ -1,6 +1,11 @@
 {
-  "defaultsSha256": "91de9428ef6e1dde4c6d560ba302be42acf23436d734bb7b49e54b299e12fa25",
+  "defaultsSha256": "76e24526c42133c0bae1e239009bf7f64d4c1b7e595e9bc0a1902b3ee80c9d0b",
   "files": {
+    "etc/curvelab-route/upstream.conf": {
+      "mode": "0644",
+      "sha256": "106c7d8a372e06fa8774e929a9ceb97f3200bf0c08f37ed2cfc1761f6371cdff",
+      "source": "adapted"
+    },
     "etc/nginx/conf.d/00-map-size.conf": {
       "mode": "0644",
       "sha256": "a2bf2afbb45ee3232113e2bed1cae533628136f72937302102ec2da936d15a87",
@@ -31,6 +36,16 @@
       "sha256": "48c6a4ec1e1fd28ccf968490f07e34a1d7f755793b2108a3ed8670b1ee2a0aa2",
       "source": "exact"
     },
+    "etc/nginx/sites-available/arri-film": {
+      "mode": "0644",
+      "sha256": "86ba316e6a731610d7470b21eedb44cb3de0149f4479fbddfe4ae6846ae878a2",
+      "source": "adapted"
+    },
+    "etc/nginx/sites-available/curvelab-editor": {
+      "mode": "0644",
+      "sha256": "eb5fa2eecf5398261f9dbdde70fbb224e952118a22daa61f211d603e639f4f85",
+      "source": "adapted"
+    },
     "etc/nginx/sites-available/instance-site-reader": {
       "mode": "0644",
       "sha256": "b8e797000bd5cc372eb5c4660753c3e98053960d75f40422cb6afea9027e146e",
@@ -44,16 +59,6 @@
     "etc/nginx/sites-available/pi-web-public": {
       "mode": "0644",
       "sha256": "a6846001b965bdd0ddf874a49913a99c00f4855b6eab899c515a35f747bb11b0",
-      "source": "adapted"
-    },
-    "etc/nginx/sites-available/project-app": {
-      "mode": "0644",
-      "sha256": "1f45ff13292ba92b1d2623e4632390822c4bab6e3a898a71cbc499e6155c88f5",
-      "source": "adapted"
-    },
-    "etc/nginx/sites-available/project-static": {
-      "mode": "0644",
-      "sha256": "bf0a7cbad3c67bedfba587974df8243e7a2aa82dc0389d8ccb56f9cb1ddd12af",
       "source": "adapted"
     },
     "etc/nginx/sites-available/restore-acme": {
@@ -78,17 +83,12 @@
     },
     "etc/nikita-home-save/RESTORE.md": {
       "mode": "0644",
-      "sha256": "9290acadfe328c265fbd312cff6ab87de3d133454f12a93740aa898b248db93d",
+      "sha256": "4d4a12d7e1b6fdfdd13f3a17dce0d237abeb461cec73d7195989ae0c68efc13d",
       "source": "adapted"
     },
     "etc/nikita-home-save/projects.json": {
       "mode": "0644",
-      "sha256": "c8e3116593b2a2a4301d97b812f9d96e61eaa60251cb62d2f61841bbb1a1f1fc",
-      "source": "adapted"
-    },
-    "etc/nikita-project-route/upstream.conf": {
-      "mode": "0644",
-      "sha256": "106c7d8a372e06fa8774e929a9ceb97f3200bf0c08f37ed2cfc1761f6371cdff",
+      "sha256": "3bb928861c1b0961fb54355c5fb0e8fac45e293d69ef76e53c13750db7c60bcd",
       "source": "adapted"
     },
     "etc/pi-web-speech/@@INSTANCE@@/worker.py": {
@@ -103,7 +103,32 @@
     },
     "etc/sudoers.d/pi-browser-launch": {
       "mode": "0440",
-      "sha256": "43f9308f46ee91f2f0b63a95f099ad577f026d61649c2e2c41f5946fb8cc6b9d",
+      "sha256": "f685731cb122053f00175584ddea6092a86e39a8e6aa71339f9eb173263865ae",
+      "source": "exact"
+    },
+    "etc/systemd/system/curvelab-deps.socket": {
+      "mode": "0644",
+      "sha256": "158da4fb6ddd89a029e8b18f569e3b13a92a4709e47f92f3d2810c418c0a059d",
+      "source": "exact"
+    },
+    "etc/systemd/system/curvelab-deps@.service": {
+      "mode": "0644",
+      "sha256": "915751a84f6741df0c31354661ca6ca2f90444f6459e5dee5cc10ff999435cf9",
+      "source": "exact"
+    },
+    "etc/systemd/system/curvelab-editor.service": {
+      "mode": "0644",
+      "sha256": "182f48c8f487fe1bb546b390bb80f00cbe8077db086e179d2a2189d565097d16",
+      "source": "adapted"
+    },
+    "etc/systemd/system/curvelab-runner.socket": {
+      "mode": "0644",
+      "sha256": "a11df7ff0c0d5675c8d80e755500aa6bfe6d5215099655edea63fc92f044191e",
+      "source": "exact"
+    },
+    "etc/systemd/system/curvelab-runner@.service": {
+      "mode": "0644",
+      "sha256": "624e983d7db5702dc3be262989f95b943c7fb0c71e096de3cd934385134afd55",
       "source": "exact"
     },
     "etc/systemd/system/nikita-history-view.service": {
@@ -130,26 +155,6 @@
       "mode": "0644",
       "sha256": "89bf5b5079c5fe819128cff9a2f9351f3ae6a11147cf9fe462984834488c6ca3",
       "source": "exact"
-    },
-    "etc/systemd/system/nikita-project-deps.socket": {
-      "mode": "0644",
-      "sha256": "81de135e4b8ddac448faa0ba7264930d2b9ea00098b19a7d60c422848b3683fe",
-      "source": "adapted"
-    },
-    "etc/systemd/system/nikita-project-deps@.service": {
-      "mode": "0644",
-      "sha256": "f0096cf4347c49ee53a620a2a3d5847d1fb2b084a95b7543b8e6fafb92a663a4",
-      "source": "adapted"
-    },
-    "etc/systemd/system/nikita-project-runner.socket": {
-      "mode": "0644",
-      "sha256": "9a12032d9e9740111a1a0ce1b35ff57a61074b74fdc408fe0569db8a60f02f2f",
-      "source": "adapted"
-    },
-    "etc/systemd/system/nikita-project-runner@.service": {
-      "mode": "0644",
-      "sha256": "554b24afe79e60c4caeb0355a366a92ae34f5cf82d49248af7f6d66e3a06bb44",
-      "source": "adapted"
     },
     "etc/systemd/system/nikita-reader-door.service": {
       "mode": "0644",
@@ -346,9 +351,9 @@
       "sha256": "17c480874ae7dea106085063bb04b487b7fa5a35691d57fc1465aacb27f2809c",
       "source": "adapted"
     },
-    "etc/systemd/system/srv-nikita\\x2dprojects-workspace.mount": {
+    "etc/systemd/system/srv-nikita\\x2dprojects-curvelab.mount": {
       "mode": "0644",
-      "sha256": "b5b7c0a6401b9c57eb1e8f9a3534847dddbe0278b97b2b1d5be2dd48d4840ee4",
+      "sha256": "7713c1f8e4ce4152482c89269fb855bc0f42ea3f11426b807cf97f1da1306713",
       "source": "adapted"
     },
     "etc/systemd/system/tg-agent.service": {
@@ -386,9 +391,9 @@
       "sha256": "1cadf7e8dcf1f42ab557fbdc7f7f10b368c2c688189e46efd9d60004bdd3e926",
       "source": "exact"
     },
-    "etc/systemd/system/tg-agent.service.d/46-static-site.conf": {
+    "etc/systemd/system/tg-agent.service.d/46-arri-site.conf": {
       "mode": "0644",
-      "sha256": "b23f39d460149e0e771744ca6aa13de2574157ba509ebd4d6cb32cde4a4d0137",
+      "sha256": "1762ce0270d4454f9341d35780d9798bd0591ec5a3f93a4501c067d5912430dc",
       "source": "adapted"
     },
     "etc/systemd/system/tg-agent.service.d/47-pi-web-site.conf": {
@@ -414,6 +419,21 @@
     "etc/tmpfiles.d/pi-tg-panel-dim.conf": {
       "mode": "0644",
       "sha256": "ffec37cb633afc0e716cce25ad8bdebcef788512d9c7b7e443e0fcd7c799ff6e",
+      "source": "adapted"
+    },
+    "opt/curvelab-runner-runtime/Dockerfile": {
+      "mode": "0644",
+      "sha256": "ddf4d9a7025827d2d3501673a06f21f2bf6ac4c79553ac17986226b44050337a",
+      "source": "adapted"
+    },
+    "opt/curvelab-runner-runtime/package-lock.json": {
+      "mode": "0644",
+      "sha256": "cf1281e9235db95d3751212fc40a8889aada9aa9d6720394ad4ec8a8ae780d06",
+      "source": "adapted"
+    },
+    "opt/curvelab-runner-runtime/package.json": {
+      "mode": "0644",
+      "sha256": "8935191f5834c01b61d7ac238191acc97d7e5859e4918789ee840554ad24c859",
       "source": "adapted"
     },
     "opt/nikita-circle-reserve/circle_match.py": {
@@ -446,11 +466,6 @@
       "sha256": "99a6ee43ad476e21ed615dfc2300e6ac481593cb8c3565716c404d9c4f89482c",
       "source": "exact"
     },
-    "opt/nikita-project-runtime/Dockerfile": {
-      "mode": "0644",
-      "sha256": "ccda0017584e17f2e7cfdb78961fd2a4434dc3a8f8352e65eb5fd1b36123f166",
-      "source": "adapted"
-    },
     "opt/nikita-reader-ui/debri.css": {
       "mode": "0644",
       "sha256": "aff5f3433464cf31e4eaf9aed5588942d075c21dc11030b161991d3a450baa77",
@@ -473,7 +488,7 @@
     },
     "opt/nikita-science/worker.py": {
       "mode": "0700",
-      "sha256": "bb2cf54ef49e51b4a29ec7dd54aac5c09a2ef0346eba8bcb7b11296500d4e3c7",
+      "sha256": "5605edc163f37937b6461b032b3708c0476c2bcab175b69ab7097061b3433036",
       "source": "exact"
     },
     "opt/nikita-web/reader-door.py": {
@@ -523,7 +538,7 @@
     },
     "opt/workspace-branding/nikita.js": {
       "mode": "0644",
-      "sha256": "db48895ac489e15b984b966a6a4075847849a0b1d381eeae3ca2b3251e5d673d",
+      "sha256": "5c82b870a3210cf5236f436db19e7aa6f4da616ec37545a81109201e8ff2d7bc",
       "source": "adapted"
     },
     "srv/pi-workspaces/browser/rootfs/opt/ENVIRONMENT.md": {
@@ -568,8 +583,8 @@
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/account-nav.js": {
       "mode": "0644",
-      "sha256": "1ce8b2ff5eed31f7a9d2a12c1a105c55a2c3fb1e47150d25b66d87fd6028af7d",
-      "source": "adapted"
+      "sha256": "4d90778fef5db5409cbea40facd950f7534af12479e163b4c704839ef52eb4c8",
+      "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/chat-images.js": {
       "mode": "0644",
@@ -608,27 +623,27 @@
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/chat.html": {
       "mode": "0644",
-      "sha256": "cae84da32393ece7876f688b4a4ed4eef4f6e7874c2998d2f0ee834ea7248e52",
+      "sha256": "1a216102d29fd7eabe042379946a6db9756e921800b300de1a34b8c4fda99966",
       "source": "adapted"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/chat.js": {
       "mode": "0644",
-      "sha256": "d0a336292508f5811a01429b1631a3b039048d359484a23cee363179634e0cd1",
-      "source": "reference"
+      "sha256": "f8d9bbe70837599509f3044c5f55fe7985b204044e9faccb233b4ee9fa83d3ba",
+      "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/conversation-profiles.css": {
       "mode": "0640",
-      "sha256": "c2c260168537794c213ec3be686161d66013522a87092923a06b79a154ec0b96",
+      "sha256": "c032203c3fd01fdc6190410b8c741d7759bb3d4cc38b38c276f578606b467b23",
       "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/conversation-profiles.html": {
       "mode": "0640",
-      "sha256": "7d925e12861781f6a624f57face02122d2d646272592c4449b43c537df433896",
+      "sha256": "0247b078c760c55ea4c391ba28727c2898164dc0167ba377f0306bdecace56b3",
       "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/conversation-profiles.js": {
       "mode": "0644",
-      "sha256": "a221520c907b4f175cb6750cad3fdd1f09fe464499eede847f7a39d01ce665c2",
+      "sha256": "a3d7a1817210b422768741b50673689f2ad064394746044cee899fdcc5e10ff9",
       "source": "adapted"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/favicon.svg": {
@@ -673,12 +688,12 @@
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/notice.css": {
       "mode": "0644",
-      "sha256": "dc3524909e244bf62568c41550c812678c1df456414cb33950e4cd25544e8c07",
+      "sha256": "21114ae8ee35872a3c670282a07f07d0184537858bb6f32ec1b3b5c68a0f8184",
       "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/notice.js": {
       "mode": "0644",
-      "sha256": "d026ad78a09dc3425df15e4b66cac44cc71e55af808ecfcbbb69d8e0e91c0545",
+      "sha256": "a728e4d1de9e91294f18304f5dcda0e240c7f48c30d82b7de24b1800e0a0c8e3",
       "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/profile-picker.js": {
@@ -708,7 +723,7 @@
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/source-save.js": {
       "mode": "0644",
-      "sha256": "75f2cd19105d35d4206e4bcf3c267f537d56efbe3dbe0112fbad470bf7d96017",
+      "sha256": "d2d2729245c1d70d52519e054272614507e00d8a44f5cad516df0395d277318e",
       "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/public/surface-colors.css": {
@@ -843,8 +858,8 @@
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/auth.ts": {
       "mode": "0644",
-      "sha256": "7d539bfa6219432f621c40c6e43b07395b5b09b9113a13ef90dafb50c2b2ea09",
-      "source": "reference"
+      "sha256": "536188e1308dcf310ae18668609318373b1f40dc63b056843691a8a023183639",
+      "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/chat-images.ts": {
       "mode": "0644",
@@ -868,7 +883,7 @@
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/execution.ts": {
       "mode": "0644",
-      "sha256": "520569a144107bf7ed34db4e6ef0c0a90aedce4531b9fb3e4547bc031a078f66",
+      "sha256": "dd771d1b87c5f6a04cc2d38109f1dc1a7265def43bddefba345c86efcd121295",
       "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/files.ts": {
@@ -913,7 +928,7 @@
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/main.ts": {
       "mode": "0644",
-      "sha256": "792dbb16c5effd4fe9c477bd232a961d801c5a496f69f5d4f0613405b4c5aa30",
+      "sha256": "aa6d1e35fb2b38ade3f4c8529401b8b6efba2d095369168dc48a5a0c009ce96e",
       "source": "adapted"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/message-deletion.ts": {
@@ -924,6 +939,11 @@
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/models.ts": {
       "mode": "0644",
       "sha256": "7217fc7c728272a1bf36dbaf513de0885143a476732ddb856bf806369d44d3dd",
+      "source": "exact"
+    },
+    "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/openai-account.ts": {
+      "mode": "0644",
+      "sha256": "2e5e08ac19516f6ffda58e3135a692b32dec26069b8ac86c8f6648ea52d9ed79",
       "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/owner-request-inspection.ts": {
@@ -1028,8 +1048,8 @@
     },
     "srv/pi-workspaces/browser/rootfs/opt/site-entry/main.mjs": {
       "mode": "0644",
-      "sha256": "0d6e57c887f3e9f1bfa04563198ea812b362d3b72697ae8c27519b623c09c690",
-      "source": "adapted"
+      "sha256": "11f92e15866ca00754d391e36cab094a0d19818c07dea3a7b41ba0b4c8dc3655",
+      "source": "exact"
     },
     "srv/pi-workspaces/browser/rootfs/opt/site-entry/navigation.js": {
       "mode": "0644",
@@ -1038,12 +1058,12 @@
     },
     "srv/pi-workspaces/browser/rootfs/opt/site-entry/test.mjs": {
       "mode": "0644",
-      "sha256": "b2c09344dd08454b6334635855f58abe071a0c7c1382e6d09212a1d5c77184b7",
-      "source": "adapted"
+      "sha256": "6a8400611179dd5a64a98106f0c7e39528a889234cdb401426d8fbfa5e46f290",
+      "source": "exact"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/agent_runtime.py": {
       "mode": "0600",
-      "sha256": "ea43b7dc5194feb20a55aba2c6b1e30798070a31da7ccb30828796dee637f8c8",
+      "sha256": "0d184d00212be53a792df3232b50ebd3d9c016a1fa75f76f8f2312bd10319ac5",
       "source": "adapted"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/agent_server.py": {
@@ -1053,7 +1073,7 @@
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/agent_tools.ts": {
       "mode": "0600",
-      "sha256": "bca15b2c3b86ab2958aeefb592c927bd7ae4a4e6343a0b212fc5ad2752f1a17a",
+      "sha256": "824789a16d168f5ecf9e5964156608fe5b186c79616242c495d594ec0a825a2c",
       "source": "adapted"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/approval_state.py": {
@@ -1093,7 +1113,7 @@
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/conversation_profiles.py": {
       "mode": "0600",
-      "sha256": "edb5c3292c7afc9d0361cd6c1d4fba1dca5ebec51c45e94d1383eae7268b3880",
+      "sha256": "56e0b6f55d050064a0c505ffb40a37b4ef08a81de892e8f81734d55f6bb04805",
       "source": "adapted"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/debri_archive.py": {
@@ -1128,7 +1148,7 @@
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/live_archive.py": {
       "mode": "0600",
-      "sha256": "db50cefee89b964d8c9b535a163dde829af74e1b8753b5294adde41200dc071b",
+      "sha256": "fe1c7eb17f9862d541abe1caf728c168ccd2d792bf17c733bd853490a53f3cee",
       "source": "adapted"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/mathrender/package-lock.json": {
@@ -1213,7 +1233,7 @@
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/reply_delivery.py": {
       "mode": "0644",
-      "sha256": "9d1578c1e665327ca53c41a7a82e9e535ae401814f1d4b8e9d5759811451dcaf",
+      "sha256": "b1a2e65341cf3f9a824b6cdde1dc1e2a21a96d51d97c11b8ed0b666a5648e7d8",
       "source": "exact"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/requirements.lock": {
@@ -1278,12 +1298,12 @@
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/tool-policy.json": {
       "mode": "0644",
-      "sha256": "3eb4f9e020d29658d33dabba89df9e96a8a702be2f7cac5b1f606055e373055b",
+      "sha256": "25f8b697fedf22e93ad8a2d08840bc8bf1c3e226679a1aece369410659e6ed50",
       "source": "exact"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/tool_policy.py": {
       "mode": "0644",
-      "sha256": "0c2c2978ff78f479c7421208a1fba6f781a0dca5c98c8a6077fc09e3d70d248f",
+      "sha256": "d5a520fbe67aac15f8fc43838e83e5e844fc157b87afdae964f4484b5e06b69d",
       "source": "adapted"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/turn_wait.py": {
@@ -1318,8 +1338,33 @@
     },
     "usr/local/bin/nikita-project": {
       "mode": "0755",
-      "sha256": "7926b5eef904411b60822f8fc9ae688c37b915f655ea0cd6c9f97b1b9aed15cc",
+      "sha256": "851522f1cfd0c452f2bc834f7ec9c70947e6a8154e3b12d3eafc98a5380455f0",
       "source": "adapted"
+    },
+    "usr/local/lib/curvelab-deps.py": {
+      "mode": "0644",
+      "sha256": "0738f64a7b8c6369a505f988544309abbbef98dc6ed8b097c6f7226bb68a4641",
+      "source": "adapted"
+    },
+    "usr/local/lib/curvelab-http-relay.cjs": {
+      "mode": "0644",
+      "sha256": "df7da399bdbed4fa132a221540f23fbba3fcc648bc29f6c1e5b41df54b6f1f79",
+      "source": "adapted"
+    },
+    "usr/local/lib/curvelab-relay.cjs": {
+      "mode": "0644",
+      "sha256": "15fb210204f57108c2b3af283273b5b0d9a3e0c8fe28a93bd01d962a1f6ea39a",
+      "source": "adapted"
+    },
+    "usr/local/lib/curvelab-release.py": {
+      "mode": "0644",
+      "sha256": "68a991982461a02b6926a56e93b8e1b2ffe75af2cab0af549d44b617ef9ad62f",
+      "source": "adapted"
+    },
+    "usr/local/lib/curvelab-runner.py": {
+      "mode": "0644",
+      "sha256": "a86c42d2b189e4b44f7d73126a8fb8a093718cd5cdf198cd901a3f279b887247",
+      "source": "exact"
     },
     "usr/local/lib/nikita-history-view.py": {
       "mode": "0644",
@@ -1328,32 +1373,7 @@
     },
     "usr/local/lib/nikita-home-save.py": {
       "mode": "0644",
-      "sha256": "7c2f72e200aa9b521a6644dadf894c83b67122b8958795370063ed4152a1951a",
-      "source": "adapted"
-    },
-    "usr/local/lib/nikita-project-deps.py": {
-      "mode": "0644",
-      "sha256": "0738f64a7b8c6369a505f988544309abbbef98dc6ed8b097c6f7226bb68a4641",
-      "source": "adapted"
-    },
-    "usr/local/lib/nikita-project-http-relay.cjs": {
-      "mode": "0644",
-      "sha256": "df7da399bdbed4fa132a221540f23fbba3fcc648bc29f6c1e5b41df54b6f1f79",
-      "source": "adapted"
-    },
-    "usr/local/lib/nikita-project-relay.cjs": {
-      "mode": "0644",
-      "sha256": "15fb210204f57108c2b3af283273b5b0d9a3e0c8fe28a93bd01d962a1f6ea39a",
-      "source": "adapted"
-    },
-    "usr/local/lib/nikita-project-release.py": {
-      "mode": "0644",
-      "sha256": "f6cb9fcb7abf630ac7ba54672e215beafc17911e482708f7d841860fd3ae5a84",
-      "source": "adapted"
-    },
-    "usr/local/lib/nikita-project-runner.py": {
-      "mode": "0644",
-      "sha256": "b690d3f68fb585b51e39537d0724b89b3802f1b093068aa31274c45ec04c7069",
+      "sha256": "e8b54e0813c111ecd1a32410a773a499771c885695001e4ab3b594aa08bc26de",
       "source": "adapted"
     },
     "usr/local/lib/nikita-salon-history.py": {
@@ -1376,6 +1396,11 @@
       "sha256": "8e2e6f0400f23164f12584302a5d3e28c0449f21807e8f2e03a94622df866623",
       "source": "adapted"
     },
+    "usr/local/lib/pi-owner-auth/pi-openai.mjs": {
+      "mode": "0755",
+      "sha256": "fd30cbfc7dc8dc6580c6ddda383e1b9a4e9b77b0aec53d70573b671feb3885e4",
+      "source": "exact"
+    },
     "usr/local/lib/pi-owner-auth/resolve.mjs": {
       "mode": "0644",
       "sha256": "975c135c35d1b63825e884df7c539b9320d7dac6dd1942ae60a960ef7d7f89ea",
@@ -1391,6 +1416,16 @@
       "sha256": "72d2bb28e434229e25011548663c7c9c649ce80be50e9715880b2046a9a421c8",
       "source": "adapted"
     },
+    "usr/local/lib/pi-telegram/engine/agent_runtime.py": {
+      "mode": "0644",
+      "sha256": "3e6775ab6bde14ee6993e9d250a340a08a8de49066bebb85824bead1fbb65bd7",
+      "source": "adapted"
+    },
+    "usr/local/lib/pi-telegram/engine/agent_tools.ts": {
+      "mode": "0644",
+      "sha256": "4914d5f56edc244e4b46ca3e1da49eba06eb58a25f4b39f200f69f6756129517",
+      "source": "adapted"
+    },
     "usr/local/lib/pi-telegram/engine/bound_account.py": {
       "mode": "0644",
       "sha256": "9ec883ae5b16a9be751e0c46a7ac57685d31921e9a57cace47ebc88084e477ec",
@@ -1399,6 +1434,21 @@
     "usr/local/lib/pi-telegram/engine/config.py": {
       "mode": "0644",
       "sha256": "3bf9ebadbb2c185210f17dd9f4fcfedbbf0553f83e8070fc39e71d3575a31d60",
+      "source": "adapted"
+    },
+    "usr/local/lib/pi-telegram/engine/reply_delivery.py": {
+      "mode": "0644",
+      "sha256": "9d1578c1e665327ca53c41a7a82e9e535ae401814f1d4b8e9d5759811451dcaf",
+      "source": "exact"
+    },
+    "usr/local/lib/pi-telegram/engine/tool-policy.json": {
+      "mode": "0644",
+      "sha256": "3eb4f9e020d29658d33dabba89df9e96a8a702be2f7cac5b1f606055e373055b",
+      "source": "exact"
+    },
+    "usr/local/lib/pi-telegram/engine/tool_policy.py": {
+      "mode": "0644",
+      "sha256": "0c2c2978ff78f479c7421208a1fba6f781a0dca5c98c8a6077fc09e3d70d248f",
       "source": "adapted"
     },
     "usr/local/lib/pi-telegram/original_service.py": {
@@ -1418,12 +1468,12 @@
     },
     "usr/local/sbin/pi-web-launch": {
       "mode": "0755",
-      "sha256": "3bcc63546b6f831e1aa1fb6eec7c535ccb8d9e9d6c028435c3a85c3b45deec7d",
-      "source": "adapted"
+      "sha256": "c10ad95c113bfbf36380abb51c8ea7fd3e1cd45e5d57818ede0f8a4157b85c9c",
+      "source": "exact"
     },
     "var/lib/nikita-live-archive/app.js": {
       "mode": "0644",
-      "sha256": "2e89b8374bb40748683c716f309a038962b037cfa26c8097c88f8f9c5f82e72f",
+      "sha256": "51534155971b50e778636c2077d3546a19a77785901f16e27bc122da1c798316",
       "source": "adapted"
     },
     "var/lib/nikita-live-archive/assets/katex/fonts/KaTeX_AMS-Regular.woff2": {
@@ -1543,7 +1593,7 @@
     },
     "var/lib/nikita-live-archive/lc-app.js": {
       "mode": "0644",
-      "sha256": "944e76d95e0d625a8b5082cff33dfb56fa0c0f8e3b6809a000604cf8885cd3cc",
+      "sha256": "9d1fee36c7d866e477a89ad9e2d2e30fc9840cce75d77475c66fff30de59a0af",
       "source": "adapted"
     },
     "var/lib/nikita-live-archive/lc-guest.html": {
@@ -1563,12 +1613,12 @@
     },
     "var/www/nikita-site/app.js": {
       "mode": "0644",
-      "sha256": "c4d17c20923de12e2ebc8b663ee1ddcda94bbea5597a45ffdb5c515cedd6cfcd",
+      "sha256": "14e35f09279f209b6ff770c46f0009e676a4317fe15731ef2a818b85ce80727e",
       "source": "adapted"
     },
     "var/www/nikita-site/index.html": {
       "mode": "0644",
-      "sha256": "28264586d565d5eb6482a40745053ff2f8a3bf73985da7076406a46f0e4bfd91",
+      "sha256": "08af8c490384294573b874160d923d4dd59a62d34a6a742c5aed9e34b24963a3",
       "source": "adapted"
     },
     "var/www/nikita-site/style.css": {
@@ -1738,13 +1788,14 @@
     }
   },
   "links": {
+    "etc/nginx/sites-enabled/arri-film": "../sites-available/arri-film",
+    "etc/nginx/sites-enabled/curvelab-editor": "../sites-available/curvelab-editor",
     "etc/nginx/sites-enabled/instance-site-reader": "../sites-available/instance-site-reader",
     "etc/nginx/sites-enabled/panel-instance-site-acme": "../sites-available/panel-instance-site-acme",
     "etc/nginx/sites-enabled/pi-web-public": "../sites-available/pi-web-public",
-    "etc/nginx/sites-enabled/project-app": "../sites-available/project-app",
-    "etc/nginx/sites-enabled/project-static": "../sites-available/project-static",
     "etc/nginx/sites-enabled/restore-acme": "../sites-available/restore-acme",
     "opt/tg-agent": "/srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent",
-    "usr/local/bin/node": "/opt/node22/bin/node"
+    "usr/local/bin/node": "/opt/node22/bin/node",
+    "usr/local/bin/pi-openai": "/usr/local/lib/pi-owner-auth/pi-openai.mjs"
   }
 }

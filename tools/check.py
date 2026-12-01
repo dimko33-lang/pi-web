@@ -45,7 +45,7 @@ def check(d,schema,manifest):
     assert (d/'opt/tg-agent').resolve()==tg and (d/'opt/tg-agent/agent_server.py').is_file()
     units=d/'etc/systemd/system'; ng=d/'etc/nginx';entry=(ng/'snippets/nikita-home-save.conf').read_text();assert 'auth_request' in entry and '/run/nikita-home-save.sock:/export' in entry
     assert 'agent_server.py' in (units/'tg-agent.service').read_text() and 'User=pi-browser' in (units/'pi-nikita.service.d/95-browser-admin.conf').read_text()
-    for unit in ('nikita-home-save.socket','nikita-reader-door.socket','nikita-salon-history.timer','nikita-salon-piwep.timer','nikita-project-runner.socket','nikita-project-deps.socket','nikita-web.service','nikita-science.service','nikita-image.service'):
+    for unit in ('nikita-home-save.socket','nikita-reader-door.socket','nikita-salon-history.timer','nikita-salon-piwep.timer','curvelab-runner.socket','curvelab-deps.socket','nikita-web.service','nikita-science.service','nikita-image.service'):
         assert (units/unit).is_file(),unit
     # Resolve first-party service entrypoints (including effective drop-ins); distro
     # executables and installed venv interpreters are separately inventoried dependencies.
@@ -65,7 +65,9 @@ def check(d,schema,manifest):
                 for word in argv:
                     if word.endswith(('.py','.ts','.mjs','.cjs')):
                         name=(d/word.lstrip('/')) if word.startswith('/') else (d/wd.lstrip('/')/word)
-                        assert name.is_file(),(unit.name,word)
+                        if unit.name=='curvelab-editor.service' and word=='server/main.ts':
+                            assert 'ConditionPathExists=/opt/curvelab-editor/server/main.ts' in unit.read_text()
+                        else:assert name.is_file(),(unit.name,word)
     for broker in ('gacrux','circle','heygen'):
         assert (units/('pi-web-'+broker+'-'+v['INSTANCE']+'.socket')).is_file()
     for reader in ('debri','lightcone'):assert (d/'opt/nikita-reader-ui'/(reader+'.css')).is_file()
@@ -77,6 +79,11 @@ def check(d,schema,manifest):
     for uid,channel,actor,expected in [(owner,False,owner,'owner'),(owner+99,False,owner+99,'guest'),(-public,True,owner,'channel_owner'),(-public,True,owner+99,'channel'),(-lab,True,owner,'public_research'),(-lc,True,owner,'lightcone')]:
         assert role(uid,channel,actor,owner,public,lc,debri,lab)==expected
         assert ('manage_access' in tools(expected)) == (expected=='owner')
+    assert 'chat_ideas' not in tools('guest') and 'telegram_react' not in tools('guest')
+    assert 'telegram_react' in tools('guest',telegram_message=True)
+    assert 'chat_ideas' in tools('guest',telegram_group=True)
+    dim=runpy.run_path(str(d/'usr/local/lib/pi-telegram/engine/tool_policy.py'))
+    assert 'chat_ideas' not in dim['tools_for']('guest') and 'telegram_react' not in dim['tools_for']('guest')
     addr=runpy.run_path(str(tg/'circle_command.py')); assert [addr['name_format'](x) for x in ('Никита, привет','Ника, привет','Ники, привет')]==['profile','voice','circle']
     assert addr['circle_request'](peer=lc,demo_peers=(public,),text='/circle Hi',incoming=True,is_group=True) is None
     import io,wave

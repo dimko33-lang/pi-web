@@ -10,12 +10,17 @@ POLICY = json.loads(Path(__file__).with_name('tool-policy.json').read_text())
 BUILTINS = frozenset(('read', 'bash', 'edit', 'write'))
 
 
-def tools_for(role):
-    return tuple(dict.fromkeys(POLICY['common'] + POLICY.get(role, [])))
+def tools_for(role, *, telegram_message=False, telegram_group=False):
+    scopes = {'telegram_message': telegram_message, 'telegram_group': telegram_group}
+    active = POLICY['common'] + ([] if role in scopes else POLICY.get(role, []))
+    for scope, enabled in scopes.items():
+        if enabled:
+            active += POLICY.get(scope, [])
+    return tuple(dict.fromkeys(active))
 
 
 def role_for(uid, channel, actor_id, owner_id, public_chat_id, lightcone_id, debri_ids, curvelab_id):
-    if not uid:return 'guest'  # An unbound numeric slot is never a peer.
+    if not uid:return 'guest'  # An unbound slot is not a peer.
     if not channel:
         return 'owner' if owner_id and uid == owner_id else 'guest'
     if uid in (-curvelab_id, @@LAKE_PEER@@, @@ARRI_PEER@@):  # Project groups never inherit owner tools.

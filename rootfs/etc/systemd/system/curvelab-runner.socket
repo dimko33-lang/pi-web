@@ -1,7 +1,7 @@
 [Unit]
-RequiresMountsFor=/srv/nikita-projects/workspace
+RequiresMountsFor=/srv/nikita-projects/curvelab
 [Socket]
-ListenStream=/run/nikita-project-runner.sock
+ListenStream=/run/curvelab-runner.sock
 SocketUser=pi-nikita
 SocketMode=0600
 Accept=yes

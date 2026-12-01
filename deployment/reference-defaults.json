@@ -114,7 +114,7 @@
       "binding": "PERSONAL_DM_ID",
       "id": "individual_dm",
       "kind": "private",
-      "label": "Alexey Belykh",
+      "label": "Individual DM",
       "tailKey": "tailDirect"
     },
     {

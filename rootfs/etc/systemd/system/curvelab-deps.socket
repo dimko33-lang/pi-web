@@ -1,5 +1,5 @@
 [Socket]
-ListenStream=/run/nikita-project-deps.sock
+ListenStream=/run/curvelab-deps.sock
 SocketMode=0666
 Accept=yes
 MaxConnections=24

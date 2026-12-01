@@ -52,6 +52,7 @@ textarea:focus-visible { outline: none; border-color: #606068; box-shadow: none;
 .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 24px 0 12px; }
 .feedback { font-size: inherit; }
 .error { color: #ffb6b0; }
+html:is([data-theme=light],[data-reader-theme=light]) .error {color:#b4232b}
 :root, body, body header {background:var(--surface);color:#d5d1ca}
 main {max-width:850px}
 .intro,.section-heading,form .hint,.reply-hint,.profile-picker-field>span,#status:empty {display:none}
@@ -62,11 +63,6 @@ main section {border:0;padding-top:0}
 .format-switches,.format-status>.profile-picker {flex:none}
 /* Let the notice wrap independently of the controls if space runs out. */
 .format-status:has(>.profile-picker) {display:contents}
-.format-status:has(>.profile-picker)>.draft-status {flex:1 1 min-content}
-.draft-status {font-size:.9em;line-height:1.15;font-weight:600;color:#ff6b6b}
-html:is([data-theme=light],[data-reader-theme=light]) .draft-status {color:#b4232b}
-/* Reserve the label's footprint without announcing it before an edit. */
-.draft-status:empty::before {content:attr(data-label);visibility:hidden}
 :is(.field-heading,.format-switches,.number-slot) .toggle {position:relative;display:inline-flex;align-items:center;min-height:36px;margin:0;font:inherit;cursor:pointer;user-select:none;-webkit-user-select:none}
 .toggle input {position:absolute;opacity:0;width:1px;height:1px}
 .toggle:has(:focus-visible) {outline:1px solid currentColor}
@@ -123,8 +119,9 @@ html body header #profile-tabs a {text-decoration:none}
 html body header #profile-tabs a:not([aria-current=page]) {color:var(--switch-off)}
 html body header #profile-tabs a[aria-current=page] {color:var(--ink,#eee);-webkit-text-stroke:.35px currentColor}
 html body header #profile-tabs a:focus-visible {outline:1px solid var(--ink,#eee);outline-offset:2px}
-form .format-switches [data-account-toggle]:not([aria-current]),form :is(.field-heading,.format-switches) .toggle:has(input:not(:checked)),form .field-heading .instruction-show[aria-expanded=false] {color:var(--switch-off)}
-form .format-switches [data-account-toggle][aria-current=page],form .toggle:has(input:checked) {color:var(--ink,#eee);font-weight:600}
+form .format-switches [data-account-toggle]:not([aria-current]),form .format-switches [data-openai-account][aria-pressed=false],form :is(.field-heading,.format-switches) .toggle:has(input:not(:checked)),form .field-heading .instruction-show[aria-expanded=false] {color:var(--switch-off)}
+form .format-switches [data-account-toggle][aria-current=page],form .format-switches [data-openai-account][aria-pressed=true],form .toggle:has(input:checked) {color:var(--ink,#eee);font-weight:600}
+form .format-switches button[data-openai-account] {background:none;border:0;padding:0}
 form .number-slot .toggle:has(input:checked) {font-weight:inherit;-webkit-text-stroke:.35px currentColor}
 form .toggle:has(input:focus-visible) {outline-color:var(--ink,#eee)}
 @media(max-width:480px){.profile-toolbar{font-size:inherit}.profile-toolbar>.grid:first-child{width:100%;grid-template-columns:minmax(0,1fr) 2.5em}.profile-toolbar .memory-grid input[type=number]{width:3.5ch}}

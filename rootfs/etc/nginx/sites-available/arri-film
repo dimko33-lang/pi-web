@@ -10,7 +10,7 @@ server {
  server_name @@ARRI_HOST@@;
  ssl_certificate /etc/letsencrypt/live/arri-curvelab-ru/fullchain.pem;
  ssl_certificate_key /etc/letsencrypt/live/arri-curvelab-ru/privkey.pem;
- root /srv/nikita-projects/static/public;
+ root /srv/nikita-projects/arri/public;
  index index.html;
  disable_symlinks on;
  autoindex off;

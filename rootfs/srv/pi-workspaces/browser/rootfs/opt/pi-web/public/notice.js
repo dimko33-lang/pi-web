@@ -4,11 +4,13 @@
   const pending = [];
   function showNext() {
     if (!dialog || dialog.open || !pending.length) return;
-    dialog.querySelector('.notice-message').textContent = pending.shift();
+    const { message, error } = pending.shift();
+    dialog.classList.toggle('is-error', error);
+    dialog.querySelector('.notice-message').textContent = message;
     dialog.showModal();
   }
-  function show(message) {
-    pending.push(String(message));
+  function show(message, error = false) {
+    pending.push({ message: String(message), error });
     if (!dialog) {
       dialog = document.createElement('dialog');
       dialog.className = 'pi-web-notice';

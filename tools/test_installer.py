@@ -63,7 +63,7 @@ def actual(tree,cfg,seed,tmp):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--http',action='store_true');a=ap.parse_args();mf,sc=verify()
-    def instance(domain,override=None):return new_instance(domain,override,test_label='Fixture Person')
+    instance=new_instance
     cfg=instance('install.example');v=bindings(sc,cfg['bindings']);other=instance('install.example');seed=seeds(cfg)
     assert domain_name('','8.8.4.4')=='8-8-4-4.sslip.io';rejected(lambda:domain_name('','127.0.0.1'));rejected(lambda:domain_name('a/b.example',''));rejected(lambda:instance('a.example',{'PANEL_HOST':'a.example'}));rejected(lambda:instance('a.example',{'OWNER_ID':'0'}))
     for key in ('entryKey','panelPassword'):assert cfg[key]!=other[key] and len(cfg[key])>=32
@@ -77,8 +77,8 @@ def main():
     assert [p['label'] for p in entries]==['Pi Web','CurveLab','ARRI','LightCone','Soul Lake','My Simeiz','Salon Niki','My DM','Other DMs',cfg['personalLabel'],cfg['bindings']['SECOND_DM_LABEL']]
     assert all(p['chatId'] is None for p in entries) and cfg['bindings']['OWNER_ID'] is None
     assert not any('identity-bound' in path or 'user0.json' in path for path in seed)
-    bound=instance('install.example',{'LAB_PEER':'1002000009876','PERSONAL_DM_ID':'142','SECOND_DM_ID':'143','SECOND_DM_LABEL':'Fixture Friend'})
-    assert [(p['label'],p['chatId']) for p in catalog(bound) if p['chatId']]==[('CurveLab',-1002000009876),(cfg['personalLabel'],142),('Fixture Friend',143)]
+    bound=instance('install.example',{'LAB_PEER':'1002000009876','PERSONAL_DM_LABEL':'Fixture Person','PERSONAL_DM_ID':'142','SECOND_DM_ID':'143','SECOND_DM_LABEL':'Fixture Friend'})
+    assert [(p['label'],p['chatId']) for p in catalog(bound) if p['chatId']]==[('CurveLab',-1002000009876),('Fixture Person',142),('Fixture Friend',143)]
     assert 'dm_142' in json.loads(seeds(bound)[DATA+'/conversation-profiles.json'][0])['profiles']
     for name in DEFER:
         gate=name.replace('.timer','.service');assert 'ConditionPathExists' in seed['/etc/systemd/system/'+gate+'.d/99-enrollment.conf'][0]

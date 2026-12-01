@@ -143,15 +143,16 @@ class Worker:
         if type(seconds) is not int or not 1 <= seconds <= 300:
             raise ValueError('seconds must be an integer in 1..300')
         name = 'nikita-science-' + os.urandom(8).hex()
+        cpus = min(4, len(os.sched_getaffinity(0)))
         command = ['/usr/bin/docker', 'run', '--rm', '--pull=never', '--name', name,
             '--label', LABEL, '--network=none', '--ipc=none', '--read-only', '--cap-drop=ALL',
             '--security-opt=no-new-privileges:true', '--user=65534:65534', '--pids-limit=256',
-            '--memory=3g', '--memory-swap=3g', '--cpus=4', '--ulimit=cpu=1250:1250',
+            '--memory=3g', '--memory-swap=3g', f'--cpus={cpus}', '--ulimit=cpu=1250:1250',
             '--ulimit=nofile=64:64', '--ulimit=fsize=16777216:16777216', '--log-driver=none',
             '--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=96m',
             '--mount', f'type=bind,src={directory},dst=/work', '--workdir=/work',
-            '--env=HOME=/tmp', '--env=MPLCONFIGDIR=/tmp/matplotlib', '--env=OPENBLAS_NUM_THREADS=4',
-            '--env=OMP_NUM_THREADS=4', '-i', self.image, 'python3', '-I', '-u', '-']
+            '--env=HOME=/tmp', '--env=MPLCONFIGDIR=/tmp/matplotlib', f'--env=OPENBLAS_NUM_THREADS={cpus}',
+            f'--env=OMP_NUM_THREADS={cpus}', '-i', self.image, 'python3', '-I', '-u', '-']
         started = time.monotonic()
         process = await asyncio.create_subprocess_exec(*command, stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)

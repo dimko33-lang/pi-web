@@ -173,7 +173,12 @@
   let agentTail = { piwep: '', debri: '', lightcone: '', direct: '' };
   let agentTailOn = { piwep: true, debri: true, lightcone: true, direct: true };
   /* Active instruction editor: custom, char, or a tail note target. */
-  let pmptMode = 'custom';
+  let pmptMode = 'custom', pmptTimer;
+  const pmptDrafts = new Map();
+  const promptField = () => pmptMode === 'char' ? 'character'
+    : pmptMode === 'custom' ? 'customPrompt' : TAIL_FIELDS[pmptMode.replace('tail-', '')];
+  let settingsWrites = Promise.resolve(), settingsPending = 0, settingsVersion = 0;
+  const settingsError = text => window.PiWebNotice.show(text, true);
 
   /* Fail closed until the server reports actual administration capability. */
   let agentRoot = false;
@@ -240,6 +245,7 @@
   /* Populate the instruction editor from the saved value. */
   function openPmpt(mode) {
     if (!pmptSheet) return;
+    flushPrompts();
     pmptMode = mode;
     if (pmptText) pmptText.placeholder = pmptMode === 'char'
       ? 'Browser character'
@@ -248,9 +254,8 @@
         : 'Tail note — appended to the very end of each request in this chat only';
     pmptSheet.hidden = false;
     if (pmptText) {
-      pmptText.value = pmptMode === 'char' ? agentChar
-        : pmptMode === 'custom' ? agentCustom
-        : (agentTail[pmptMode.replace('tail-', '')] || '');
+      pmptText.maxLength = mode === 'char' ? 8000 : mode === 'custom' ? 20000 : 4000;
+      pmptText.value = pmptDrafts.get(promptField())?.text ?? savedPrompt();
     }
     updatePmptHint();
     requestAnimationFrame(() => pmptSheet.classList.add('show'));
@@ -258,8 +263,9 @@
   }
   function closePmpt() {
     if (!pmptSheet) return;
+    flushPrompts();
     pmptSheet.classList.remove('show');
-    setTimeout(() => { pmptSheet.hidden = true; }, 240);
+    setTimeout(() => { if (!pmptSheet.classList.contains('show')) pmptSheet.hidden = true; }, 240);
   }
   function updatePmptHint() {
     if (!pmptHint) return;
@@ -270,42 +276,55 @@
       : (n + ' chars — ' + (isTail ? 'appended at the very end of this chat\u2019s requests'
         : (pmptMode === 'char' ? agentPrompt : agentCustomOn) ? 'enabled' : 'paused'));
   }
-  if (pmptText) pmptText.addEventListener('input', updatePmptHint);
+  function savedPrompt() {
+    return pmptMode === 'char' ? agentChar : pmptMode === 'custom' ? agentCustom
+      : agentTail[pmptMode.replace('tail-', '')] || '';
+  }
+  function recordPrompt() {
+    const field = promptField(), text = pmptText.value;
+    const previous = pmptDrafts.get(field);
+    if (previous?.text === text || (!previous && text === savedPrompt())) return;
+    pmptDrafts.set(field, { text });
+    clearTimeout(pmptTimer);
+    pmptTimer = setTimeout(flushPrompts, 450);
+  }
+  function flushPrompts() {
+    clearTimeout(pmptTimer);
+    for (const [field, draft] of pmptDrafts) {
+      if (draft.saving) continue;
+      draft.saving = true;
+      void saveSettingsNow(undefined, { [field]: draft.text }).then(ok => {
+        if (ok && pmptDrafts.get(field) === draft) pmptDrafts.delete(field);
+        draft.saving = false;
+      });
+    }
+  }
+  pmptText?.addEventListener('input', event => { updatePmptHint(); if (!event.isComposing) recordPrompt(); });
+  pmptText?.addEventListener('compositionend', recordPrompt);
+  pmptText?.addEventListener('blur', flushPrompts);
+  window.addEventListener('pi-screen-hide', flushPrompts);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushPrompts(); });
+  window.addEventListener('beforeunload', event => {
+    if (settingsPending || pmptDrafts.size) { flushPrompts(); event.preventDefault(); event.returnValue = ''; }
+  });
   if ($('pmptClose')) $('pmptClose').onclick = closePmpt;
   try { const _ps = $('pmptSheet'); if (_ps && typeof makeResizable === 'function') makeResizable(_ps, 180, 120, undefined, true); } catch (e) {}
   if ($('pmptClear')) $('pmptClear').onclick = () => {
-    if (pmptText) pmptText.value = '';
-    updatePmptHint();
-    pmptText && pmptText.focus();
-  };
-  if ($('pmptApply')) $('pmptApply').onclick = () => {
-    if (pmptMode.startsWith('tail-')) {
-      const key = pmptMode.replace('tail-', '');
-      agentTail[key] = (pmptText?.value || '');
-      saveSettingsNow(undefined, { [TAIL_FIELDS[key]]: agentTail[key] });
-      paintToggles();
-      closePmpt();
-      return;
-    }
-    if (pmptMode === 'char') {
-      agentChar = (pmptText?.value || '');
-      try { localStorage.setItem(K_CHAR, agentChar); } catch (e) {}
-      saveSettingsNow(undefined, { character: agentChar });
-      paintToggles();
-      closePmpt();
-      return;
-    }
-    agentCustom = (pmptText?.value || '');
-    try { localStorage.setItem(K_CUSTOM, agentCustom); } catch (e) {}
-    saveSettingsNow(undefined, { customPrompt: agentCustom });
-    paintToggles();
-    closePmpt();
+    pmptText.value = '';
+    updatePmptHint(); recordPrompt(); flushPrompts();
+    pmptText.focus();
   };
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && pmptSheet && pmptSheet.classList.contains('show')) closePmpt();
   });
 
-  async function saveSettingsNow(root, patch = {}) {
+  function saveSettingsNow(root, patch = {}) {
+    settingsPending++; settingsVersion++;
+    const result = settingsWrites.then(() => persistSettings(root, patch));
+    settingsWrites = result.finally(() => { settingsPending--; });
+    return result;
+  }
+  async function persistSettings(root, patch) {
     try {
       const r = await fetch('/api/settings', {
         method: 'POST',
@@ -319,19 +338,16 @@
       const d = await r.json();
       if (!r.ok) throw new Error(d.error || 'Could not save settings');
       applyExecutionState(d);
-      toast(patch.memory === undefined ? 'Saved for the browser chat'
-        : agentMemory ? 'Memory on: new conversation, previous context stays excluded'
-        : 'Memory off: no conversation history or ambient background; enabling starts fresh');
       return true;
     } catch (e) {
-      toast(e.message || 'Could not save settings');
-      await loadSettings();
+      settingsError(e.message || 'Could not save settings');
+      await loadSettings(false);
       return false;
     }
   }
 
   /* CHAT SETTINGS: restore server-side model and workspace preferences. */
-  async function loadSettings() {
+  async function loadSettings(initialize = true) {
 
     try {
       const r = await fetch('/api/settings', { credentials: 'same-origin' });
@@ -339,7 +355,7 @@
       const d = await r.json();
       applyExecutionState(d);
       /* Initialize missing server settings from this browser exactly once. */
-      if (!d.exists) { await saveSettingsNow(); return true; }
+      if (!d.exists && initialize) { return saveSettingsNow(); }
       const s = d.settings || {};
       /* Resolve server-owned settings. */
       const srvCustom = String(s.customPrompt || '');
@@ -365,12 +381,15 @@
   }
   loadSettings();
   async function syncExecutionState() {
-    if (rootSaving) return;
+    if (rootSaving || settingsPending) return;
+    const version = settingsVersion;
     try {
       const r = await fetch('/api/settings', { credentials: 'same-origin' });
       if (!r.ok) throw new Error('Execution state unavailable');
-      applyExecutionState(await r.json());
+      const data = await r.json();
+      if (version === settingsVersion) applyExecutionState(data);
     } catch {
+      if (version !== settingsVersion) return;
       rootAvailable = false;
       agentRoot = false;
       paintToggles();
@@ -484,7 +503,7 @@
         if (!r.ok) throw new Error(d.error || 'Could not start a new context');
         toast('New context: the next reply starts from scratch');
         await loadSettings();
-      } catch (e) { toast(e.message || 'Could not start a new context'); }
+      } catch (e) { settingsError(e.message || 'Could not start a new context'); }
     };
     if (tgMemHist) tgMemHist.onclick = async () => {
       try {
@@ -494,7 +513,7 @@
         if (!r.ok) throw new Error(d.error || 'Could not restore history');
         toast('History restored: the retained conversation is used again');
         await loadSettings();
-      } catch (e) { toast(e.message || 'Could not restore history'); }
+      } catch (e) { settingsError(e.message || 'Could not restore history'); }
     };
 
     if (tgPrompt) tgPrompt.onclick = () => {
@@ -514,23 +533,22 @@
   showModes();
   document.body.classList.add('chat-app');
 
+  let resettingChat = false;
   async function resetChatNow() {
-    
-    if (chatMsgs) chatMsgs.textContent = '';
-    if (chatInput) { chatInput.value = ''; chatInput.style.height = 'auto'; chatInput.focus(); }
+    if (resettingChat) return;
+    resettingChat = true;
     try {
+      flushPrompts();
+      await settingsWrites;
       const r = await fetch('/api/chat/reset', { method: 'POST', credentials: 'same-origin' });
-      if (r.ok) {
-        toast('New chat');
-        if (typeof loadChat === 'function') loadChat();
-      } else {
+      if (!r.ok) {
         const d = await r.json().catch(() => ({}));
-        toast(d.error || 'Could not start a new chat');
+        throw new Error(r.status === 409 ? 'Wait for the active reply before starting a new chat.' : d.error || 'Could not start a new chat');
       }
-    } catch (e) {
-      /* Local state is already cleared if the server is unavailable. */
-      toast('New chat');
-    }
+      if (chatInput) { chatInput.value = ''; chatInput.style.height = 'auto'; chatInput.focus(); }
+      await loadChat();
+    } catch (e) { settingsError(e.message || 'Could not start a new chat'); }
+    finally { resettingChat = false; }
   }
 
   /* Persisted reasoning display mode: hide, show or open. */
@@ -2149,8 +2167,9 @@ function makeResizable(el, minW, minH, onDone, anchorBottomLeft = false) {
     }
   }
 
+  let waitingForSettings = false;
   async function sendChat() {
-    if (!chatInput || chatInput.disabled || document.body.dataset.sending === '1') return;
+    if (!chatInput || chatInput.disabled || waitingForSettings || resettingChat || document.body.dataset.sending === '1') return;
     const t = chatInput.value.trim();
     if (!t) return;
     if (t.length > 6000) {
@@ -2158,6 +2177,12 @@ function makeResizable(el, minW, minH, onDone, anchorBottomLeft = false) {
       return;
     }
 
+    if (pmptDrafts.size || settingsPending) {
+      waitingForSettings = true;
+      try { flushPrompts(); await settingsWrites; }
+      finally { waitingForSettings = false; }
+      if (pmptDrafts.size || resettingChat || chatInput.value.trim() !== t || document.body.dataset.sending === '1') return;
+    }
     chatMsgs.querySelectorAll('.chat-completion-note').forEach(n => n.remove());
     chatInput.value = '';
     resizeChatInput();

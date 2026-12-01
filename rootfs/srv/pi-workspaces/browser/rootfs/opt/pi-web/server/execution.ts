@@ -1,6 +1,7 @@
-import { spawn, spawnSync, type SpawnOptions } from 'node:child_process';
+import { execFile, spawn, spawnSync, type SpawnOptions } from 'node:child_process';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
 const jobs = new WeakMap<object,string>();
 
 // The web service has a dedicated UID. Telegram has no sudo grant to this launcher.
@@ -14,6 +15,15 @@ function control(action: 'status' | 'enable' | 'disable' | 'cleanup' | 'cancel' 
   if (result.status !== 0) throw new Error('Browser administrative launcher is unavailable');
   return result.stdout.trim() ? JSON.parse(result.stdout) : {};
 }
+const exec = promisify(execFile);
+export async function controlOpenAIAccount(action: 'status' | 'pro' | 'plus') {
+  if (!rootAvailable) throw new Error('Browser administrative launcher is unavailable');
+  const { stdout } = await exec('/usr/bin/sudo', ['-n', launcher, `openai-${action}`], {
+    cwd: '/', env: { PATH: '/usr/bin:/bin' }, timeout: 35000, maxBuffer: 2048,
+  });
+  return stdout.trim();
+}
+
 export function currentRootMode(): boolean {
   if (!rootAvailable) return false;
   return control('status').root === true;

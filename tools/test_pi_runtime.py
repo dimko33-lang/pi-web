@@ -78,14 +78,17 @@ def checks(pi, tmp):
         (agent / 'models.json').write_text(json.dumps({'providers': {'fixture': {'baseUrl': endpoint + '/v1', 'apiKey': 'fixture', 'api': 'openai-completions', 'models': [{'id': 'test', 'name': 'Fixture', 'input': ['text', 'image'], 'contextWindow': 64000, 'maxTokens': 512}]}}}))
         env = {'PATH': os.environ['PATH'], 'HOME': str(tmp), 'PI_CODING_AGENT_DIR': str(agent), 'PI_OFFLINE': '1', 'NO_COLOR': '1'}
         base = [str(pi), '--print', '--mode', 'json', '--model', MODEL, '--thinking', 'off', '--no-extensions', '--no-skills', '--no-context-files', '--no-prompt-templates']
-        for role in [k for k in policy if k != 'common'] + ['project', 'disabled']:
-            seen.clear(); actual = 'public_research' if role == 'project' else 'guest' if role == 'disabled' else role
+        scopes = ('telegram_message', 'telegram_group')
+        for role in [k for k in policy if k not in ('common', *scopes)] + ['project', 'message', 'group', 'disabled']:
+            seen.clear(); actual = 'public_research' if role == 'project' else 'guest' if role in ('disabled', 'message', 'group') else role
             expected = set(policy['common'] + policy[actual]) if role != 'disabled' else set()
-            if role == 'project': expected.add('project_command')
+            if role == 'project': expected.add('curvelab_command')
+            if role in ('message', 'group'): expected.update(policy['telegram_message'])
+            if role == 'group': expected.update(policy['telegram_group'])
             requested = ('web_read', {'url': 'https://fixture.invalid/'}) if role == 'guest' else None
             args = base + ['--no-session', '--no-mcp', '--no-approve', '--extension', str(TG / 'agent_tools.ts'), '--system-prompt', 'Base.', '--tools', ','.join(sorted(expected))]
             if actual != 'owner': args += ['--no-builtin-tools']
-            tg_env = {**env, 'NIKITA_ROLE': actual, 'NIKITA_TOOLS_ENABLED': '0' if role == 'disabled' else '1', 'NIKITA_APP_PROJECT': '1' if role == 'project' else '0', 'NIKITA_TOKEN': 'fixture', 'NIKITA_SOCKET': broker_path, 'NIKITA_SYSTEM_FILE': str(tmp / 'prompt')}
+            tg_env = {**env, 'NIKITA_ROLE': actual, 'NIKITA_TOOLS_ENABLED': '0' if role == 'disabled' else '1', 'NIKITA_CURVELAB_PROJECT': '1' if role == 'project' else '0', 'NIKITA_CAN_REACT': '1' if role in ('message', 'group') else '0', 'NIKITA_GROUP_IDEAS': 'edit' if role == 'group' else '', 'NIKITA_TOKEN': 'fixture', 'NIKITA_SOCKET': broker_path, 'NIKITA_SYSTEM_FILE': str(tmp / 'prompt')}
 
             async def turn():
                 pipe = asyncio.subprocess.PIPE

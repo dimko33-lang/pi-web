@@ -14,9 +14,11 @@ def main():
         else:raise AssertionError('Private path accepted: '+path)
         assert any(path.startswith(root+'/') for root in roots),('private Save root missing',path)
     assert 'usr/local/bin/nikita-project' in pfiles and not any(p.startswith(('srv/nikita-projects/','opt/projects/','var/www/pi-web-public/')) for p in pfiles)
-    assert (src/'etc/nikita-project-route/upstream.conf').read_text().strip()=='return 404;'
-    image=(src/'opt/nikita-project-runtime/Dockerfile').read_text();assert not any(x.strip().split(' ')[0].upper() in ('COPY','ADD') for x in image.splitlines())
-    app=runpy.run_path(str(src/'usr/local/lib/nikita-project-release.py'));fn=app['release'];g=fn.__globals__
+    assert (src/'etc/curvelab-route/upstream.conf').read_text().strip()=='return 404;'
+    image=(src/'opt/curvelab-runner-runtime/Dockerfile').read_text()
+    assert [x for x in image.splitlines() if x.strip().split(' ')[0].upper() in ('COPY','ADD')]==['COPY package.json package-lock.json ./']
+    assert '--only-shell chromium' in image
+    app=runpy.run_path(str(src/'usr/local/lib/curvelab-release.py'));fn=app['release'];g=fn.__globals__
     with tempfile.TemporaryDirectory() as tmp:
         base=Path(tmp)/'volume';routes=Path(tmp)/'routes';work=base/'work';work.mkdir(parents=True);routes.mkdir();(routes/'upstream.conf').write_text('return 404;\n');calls=[]
         def fake(args,check=True):
@@ -24,7 +26,8 @@ def main():
             if args[0]=='/usr/bin/cp':shutil.copytree(work,Path(args[-1]),dirs_exist_ok=True)
             elif args[0]==g['D'] and 'run' in args:
                 assert '--cap-drop' in args and '1000:1000' in args and '--read-only' in args
-                assert not any('docker.sock' in str(x) or '--env-file'==x for x in args)
+                assert not any('docker.sock' in str(x) for x in args)
+                if '--env-file' in args:assert args[args.index('--env-file')+1]=='/etc/curvelab-editor.env'
         health_calls=[]
         def healthy(slot,status):health_calls.append((slot,status))
         with patch.dict(g,{'BASE':base,'WORK':work,'ROUTES':routes,'call':fake,'health':healthy}),patch('os.path.ismount',return_value=True),patch('os.chown'):

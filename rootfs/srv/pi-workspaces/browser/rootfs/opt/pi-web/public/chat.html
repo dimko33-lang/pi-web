@@ -39,15 +39,15 @@
 <link rel="stylesheet" href="/interactive-cards.css">
 <link rel="stylesheet" href="/chat-popovers.css">
 <script src="/chat-popover-anchor.js" defer></script>
-<link rel="stylesheet" href="/notice.css">
-<script src="/notice.js"></script>
+<link rel="stylesheet" href="/notice.css?v=2">
+<script src="/notice.js?v=2"></script>
 <script src="/chat-message-actions.js"></script>
 <script src="/chat-last-message-time.js"></script>
 <script src="/chat-images.js"></script>
 <script src="/chat-thinking.js"></script>
 <link rel="stylesheet" href="/source-save.css">
 <link rel="stylesheet" href="/surface-colors.css">
-<script src="/source-save.js" defer></script>
+<script src="/source-save.js?v=backup" defer></script>
 <style>.reader-nav,header .reader-nav{position:fixed;top:4px;right:132px;height:24px;display:inline-flex;align-items:center;gap:10px;margin:0;padding:0;z-index:270}.reader-nav .reader-link{display:inline-flex;align-items:center;font:500 11.5px/24px system-ui;color:inherit;opacity:.70;text-decoration:none;white-space:nowrap}.reader-nav .reader-link:hover,.reader-nav .reader-link:focus-visible{opacity:1;text-decoration:underline}body.chat-focus .reader-nav{z-index:9200}@media(pointer:coarse){.reader-nav,header .reader-nav{top:2px;right:142px}}</style>
 </head>
 <body data-chat-appearance="chat">
@@ -92,7 +92,7 @@
     <span class="pmpt-hint" id="pmptHint">empty → no prompt</span>
     <span class="pmpt-spacer"></span>
     <button type="button" class="pmpt-btn" id="pmptClear">Clear</button>
-    <button type="button" class="pmpt-btn primary" id="pmptApply">Apply</button>
+    <button type="button" class="pmpt-btn" id="pmptClose">Close</button>
   </div>
 </div>
 
@@ -161,7 +161,7 @@
   </div><!-- /.mpop-list -->
 </div>
 
-<script src="/chat.js?v=instruction-toggle-2"></script>
+<script src="/chat.js?v=autosave-1"></script>
 
 </body>
 </html>

@@ -1,4 +1,4 @@
-import { accounts, selected, label, accountSwitches } from './account-nav.js';
+import { accounts, selected, label, accountSwitches, refreshOpenAIAccount } from './account-nav.js?v=2';
 import { createProfilePicker } from './profile-picker.js?v=2';
 import { initFullscreenControl } from './fullscreen-control.js?v=1';
 
@@ -22,14 +22,15 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
   const status = document.querySelector('#status');
   const editors = new Map();
   const metadataCache = new Map();
-  let revision = 0, pending = false, syncing = false;
+  let revision = 0, pending = 0, syncing = false, writes = Promise.resolve();
+  const editDelay = 450;
   let catalog = [], addressingNames = null;
   const request = async (url, body) => {
     const response = await fetch(url, { cache: 'no-store', ...(body ? {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
     } : {}) });
     const data = await response.json();
-    if (!response.ok) throw Error(data.error || 'Request failed');
+    if (!response.ok) throw Object.assign(Error(data.error || 'Request failed'), { status: response.status });
     return data;
   };
   const message = (element, text, error = false) => {
@@ -65,16 +66,17 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
   }));
   const selectProfile = (id, push = false) => {
     if (id === 'individual_2') id = [...editors.values()].find(editor => editor.item.kind === 'private' && editor.item.label === '@@SECOND_DM_LABEL@@')?.item.id;
-    if (id === 'individual') id = [...editors.values()].find(editor => editor.item.label === 'Alexey Belykh')?.item.id;
+    if (id === 'individual') id = [...editors.values()].find(editor => editor.item.label === '@@PERSONAL_DM_LABEL@@')?.item.id;
     if (!editors.has(id) && /^dm_\d+$/.test(id)) id = [...editors.values()].find(e=>e.item.kind==='private' && e.item.chatId===Number(id.slice(3)))?.item.id;
     if (!editors.has(id)) id = editors.keys().next().value;
     if (!id) return;
     const salon=document.querySelector('#salon-link');
-    const historyKey=/^dm_\d+$/.test(id)?(editors.get(id).item.label==='@@SECOND_DM_LABEL@@'?'individual_2':'individual'):id;
+    const historyKey=/^dm_\d+$/.test(id)?(editors.get(id).item.label==='@@SECOND_DM_LABEL@@'?'individual_2':'individual'):({individual_dm:'individual',individual_2_dm:'individual_2'}[id] ?? id);
     const canResume=/^(piwep|curvelab|arri|lightcone|lake|owner_dm|guest_dm|individual|individual_2|salon_nikita|moisimeiz)$/.test(historyKey);
     if(salon && account.key!==list.original){const peer=editors.get(id).item.chatId;salon.href=peer?'/nikita/accounts/'+account.key+'/'+encodeURIComponent(id)+'/':'#profiles';}
     else if(salon)salon.href=canResume?'https://@@SITE_HOST@@/nikita/'+historyKey+'/?resume=1':'/go/hub?chat='+encodeURIComponent(id);
     for (const [key, editor] of editors) {
+      if (!editor.section.hidden && key !== id) flushEditor(editor);
       editor.section.hidden = key !== id;
       if (key === id) editor.tab.setAttribute('aria-current', 'page');
       else editor.tab.removeAttribute('aria-current');
@@ -86,16 +88,18 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
   };
   const updateThinking = async (editor, selected) => {
     const generation = ++editor.metadataGeneration;
-    editor.metadataPending = true; editor.form.elements.thinking.disabled = true;
+    editor.form.elements.thinking.disabled = true;
     try {
       const model = editor.form.elements.model.value;
       const metadata = await metadataFor(model);
       if (generation !== editor.metadataGeneration || editor.form.elements.model.value !== model) return;
       editor.form.elements.thinking.replaceChildren(...metadata.levels.map(level => new Option(({medium:'Med', minimal:'Min', xhigh:'XHi', high:'High', low:'Low', off:'Off'})[level.toLowerCase()] ?? level, level)));
       editor.form.elements.thinking.value = metadata.levels.includes(selected) ? selected : metadata.level;
-      editor.metadataPending = false; editor.form.elements.thinking.disabled = pending;
+      editor.form.elements.thinking.disabled = false;
+      return true;
     } catch (error) {
       if (generation === editor.metadataGeneration) message(editor.feedback, error.message, true);
+      return false;
     }
   };
   function fill(editor, item) {
@@ -113,7 +117,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     if (editor.dirty) {
       if (fingerprint !== editor.baseline) {
         editor.conflict = true;
-        message(editor.feedback, 'Changed on another device. Your draft is kept; reload this page before saving.', true);
+        message(editor.feedback, 'Changed in another tab or device. Your draft is kept here; copy it before reloading.', true);
       }
       return;
     }
@@ -130,11 +134,14 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       if (name === 'thinking') continue;
       const input = editor.form.elements[name];
       if (input.type === 'checkbox') input.checked = item.settings[name];
-      else input.value = item.settings[name] ?? (name === 'personLimit' ? 0 : '');
+      else {
+        const value = String(item.settings[name] ?? (name === 'personLimit' ? 0 : ''));
+        if (input.value !== value) input.value = value;
+      }
     }
     updateReplyHint(editor);
     for (const picker of editor.pickers) picker.refresh();
-    void updateThinking(editor, item.settings.thinking);
+    editor.metadata = updateThinking(editor, item.settings.thinking);
   }
   let reference;
   function addShowControls(form, id) {
@@ -179,11 +186,6 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     details.ontoggle = () => { if (details.open) void update(); else { seq++; pre.textContent = ''; } };
     setInterval(() => { if (details.open && !document.hidden && !window.frameElement?.inert && !section.hidden) void update(); else pre.textContent = ''; }, 2000);
   }
-  function setDirty(editor, dirty) {
-    if (editor.dirty === dirty) return;
-    editor.dirty = dirty;
-    editor.draftStatus.textContent = dirty ? editor.draftStatus.dataset.label : '';
-  }
   function createEditor(item) {
     const section = document.querySelector('#profile-template').content.firstElementChild.cloneNode(true);
     section.dataset.profile = item.id;
@@ -194,7 +196,8 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       ? 'Shared defaults; each person keeps a separate conversation and history.'
       : privateConversation ? 'Your private Telegram conversation.' : 'Telegram ' + (item.chatIds || [item.chatId]).join(' / ');
     const form = section.querySelector('form');
-    accountSwitches(form,list.accounts,account.key,item.id==='individual_dm' && item.chatId ? 'dm_'+item.chatId : item.id);
+    accountSwitches(form,list.accounts,account.key,item.id==='individual_dm' && item.chatId ? 'dm_'+item.chatId : item.id,
+      text=>message(form.querySelector('[data-account-error]'),text,Boolean(text)));
     if (item.kind !== 'private') form.elements.voicePreset.parentElement.remove();
     const toolbar = document.createElement('div'); toolbar.className = 'profile-toolbar';
     form.prepend(toolbar);
@@ -237,18 +240,34 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       event.preventDefault(); selectProfile(item.id, true);
     });
     const editor = { section, form, tab, item, pickers, feedback: form.querySelector('.feedback'),
-      draftStatus: form.querySelector('.draft-status'), baseline: null, dirty: false, conflict: false, metadataGeneration: 0, metadataPending: false };
-    form.elements.model.addEventListener('change', () => { void updateThinking(editor, ''); });
+      baseline: null, dirty: false, conflict: false, edits: 0, metadataGeneration: 0 };
+    form.elements.model.addEventListener('change', () => { editor.metadata = updateThinking(editor, ''); });
     form.elements.replyMode.addEventListener('change', () => { updateReplyHint(editor); });
-    const dirty = () => {
-      setDirty(editor, true);
-      if (!editor.conflict && editor.feedback.textContent) message(editor.feedback, '');
-    };
-    form.addEventListener('input', dirty); form.addEventListener('change', dirty);
-    form.addEventListener('submit', event => { event.preventDefault(); void save(editor, 'save'); });
-    for (const action of ['reset', 'restore']) {
-      form.querySelector(`[data-action="${action}"]`).addEventListener('click', () => { void save(editor, action); });
+    const isText = input => input instanceof HTMLTextAreaElement || input.type === 'number';
+    function edited(debounce) {
+      editor.dirty = true; editor.edits++;
+      if (editor.conflict) return;
+      if (debounce) {
+        clearTimeout(editor.timer);
+        editor.timer = setTimeout(() => flushEditor(editor), editDelay);
+      } else flushEditor(editor);
     }
+    form.addEventListener('input', event => {
+      if (isText(event.target) && !event.isComposing) edited(true);
+    });
+    form.addEventListener('change', event => { if (!isText(event.target)) edited(false); });
+    form.addEventListener('compositionend', event => { if (isText(event.target)) edited(true); });
+    form.addEventListener('submit', event => { event.preventDefault(); flushEditor(editor); });
+    const historyButtons = [...form.querySelectorAll('[data-action]')];
+    for (const button of historyButtons) button.addEventListener('click', () => {
+      historyButtons.forEach(control => { control.disabled = true; });
+      clearTimeout(editor.timer);
+      enqueue(async () => {
+        try {
+          if (!editor.dirty || await persist(editor, 'save')) await persist(editor, button.dataset.action);
+        } finally { historyButtons.forEach(control => { control.disabled = false; }); }
+      });
+    });
     document.querySelector('#profile-tabs').insertBefore(tab,document.querySelector('#salon-notes'));
     document.querySelector('#profiles').append(section);
     editors.set(item.id, editor);
@@ -267,31 +286,58 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     }
     selectProfile(new URL(location.href).searchParams.get('chat'));
   }
-  async function save(editor, action) {
-    if (pending || editor.metadataPending) return;
-    if (editor.conflict) { message(editor.feedback, 'Reload this page before saving the conflicting draft.', true); return; }
-    if (action !== 'save' && editor.dirty) { message(editor.feedback, 'Save or reload your edits before changing the history scope.', true); return; }
-    const confirmation = action === 'reset'
-      ? 'Start a fresh context for ' + editor.item.label + '? Stored logs and Telegram messages are kept.'
-      : action === 'restore' ? 'Reopen all retained history for ' + editor.item.label + '? Saved window counts and switches still apply.' : '';
-    if (confirmation && !window.confirm(confirmation)) return;
-    pending = true;
-    const settings = currentSettings(editor);
-    const controls = [...document.querySelectorAll('input, textarea, select, button')];
-    const disabled = controls.map(control => control.disabled);
-    controls.forEach(control => { control.disabled = true; });
+  // Revisions belong to the whole account, so all profile writes share one queue.
+  function enqueue(run) {
+    pending++;
+    writes = writes.then(run).finally(() => { pending--; });
+  }
+  function flushEditor(editor) {
+    clearTimeout(editor.timer);
+    if (!editor.dirty || editor.conflict || editor.queued) return;
+    editor.queued = true;
+    enqueue(async () => {
+      editor.queued = false;
+      if (editor.dirty) await persist(editor, 'save');
+    });
+  }
+  const flushEdits = () => { for (const editor of editors.values()) flushEditor(editor); };
+  async function persist(editor, action) {
+    if (editor.conflict) return false;
     try {
-      const data = await request(endpoint + '/' + encodeURIComponent(editor.item.id), { action, revision, settings: action === 'save' ? settings : undefined });
-      setDirty(editor, false); editor.baseline = null;
+      let settings;
+      if (action === 'save') {
+        let metadata, ready;
+        do { metadata = editor.metadata; ready = await metadata; } while (metadata !== editor.metadata);
+        if (!ready) return false;
+        if (!editor.form.checkValidity()) throw Error('Memory windows must be whole numbers from 0 to 500.');
+        settings = currentSettings(editor);
+        if (Object.entries(settings).every(([key, value]) => value === editor.item.settings[key])) {
+          editor.dirty = false;
+          message(editor.feedback, '');
+          return true;
+        }
+      }
+      const edits = editor.edits, baseline = editor.baseline;
+      const write = () => request(endpoint + '/' + encodeURIComponent(editor.item.id), { action, revision, settings });
+      let data;
+      try { data = await write(); }
+      catch (error) {
+        if (error.status !== 409) throw error;
+        const latest = await request(endpoint);
+        apply(latest);
+        if (editor.conflict) return false;
+        // Retry only when another profile changed; never overwrite this one.
+        if (editor.baseline !== baseline) throw Error('This conversation changed elsewhere. Try again.');
+        data = await write();
+      }
+      if (action === 'save' && edits === editor.edits) editor.dirty = false;
+      // Acknowledge our own write without replacing text typed while it was in flight.
+      if (editor.dirty) editor.baseline = JSON.stringify(data.profiles.find(item => item.id === editor.item.id).settings);
       apply(data);
       message(editor.feedback, action === 'reset' ? 'Fresh context started.' : action === 'restore'
-        ? 'Retained history restored. Saved window counts and switches still apply.' : '');
-    } catch (error) { message(editor.feedback, error.message, true); }
-    finally {
-      pending = false;
-      controls.forEach((control, index) => { control.disabled = disabled[index]; });
-      for (const entry of editors.values()) if (entry.metadataPending) entry.form.elements.thinking.disabled = true;
-    }
+        ? 'Retained history restored.' : '');
+      return true;
+    } catch (error) { message(editor.feedback, error.message, true); return false; }
   }
   async function sync() {
     if (pending || syncing || document.hidden || window.frameElement?.inert) return;
@@ -306,14 +352,22 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       prefix='/api/telegram/accounts/'+account.key;endpoint=prefix+'/profiles';
       const [data, models] = await Promise.all([request(endpoint), request('/api/chat/models')]);
       catalog = models.models; apply(data); message(status, data.profiles.length ? '' : 'No conversations registered.');
-      window.addEventListener('pi-screen-show',()=>{ if(Date.now()-profileRefreshedAt>4500)void sync(); });
+      void refreshOpenAIAccount();
+      window.addEventListener('pi-screen-show',()=>{ if(Date.now()-profileRefreshedAt>4500)void sync(); void refreshOpenAIAccount(); });
+      window.addEventListener('focus',refreshOpenAIAccount);
       setInterval(() => { void sync(); }, 5000);
-      document.addEventListener('visibilitychange', () => { if (!document.hidden) void sync(); });
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) flushEdits();
+        else { void sync(); void refreshOpenAIAccount(); }
+      });
     } catch (error) { message(status, error.message, true); }
   }
   window.addEventListener('popstate', () => { selectProfile(new URL(location.href).searchParams.get('chat')); });
+  window.addEventListener('pi-screen-hide', flushEdits);
   window.addEventListener('beforeunload', event => {
-    if (pending || [...editors.values()].some(editor => editor.dirty)) { event.preventDefault(); event.returnValue = ''; }
+    if (pending || [...editors.values()].some(editor => editor.dirty)) {
+      flushEdits(); event.preventDefault(); event.returnValue = '';
+    }
   });
   void start();
 })();

@@ -1,13 +1,5 @@
 {
   "format": 1,
-  "optionalRoots": [
-    "opt/curvelab-editor",
-    "etc/curvelab-editor.env",
-    "etc/systemd/system/curvelab-editor.service",
-    "etc/curvelab-route",
-    "etc/pi-web-speech",
-    "root/.pi/agent/auth.json"
-  ],
   "projects": {
     "nikita": [
       "srv/pi-workspaces/nikita",
@@ -15,13 +7,16 @@
       "opt/workspace-branding/nikita.js",
       "opt/pi-web-runtime/package.json",
       "opt/pi-web-runtime/package-lock.json",
-      "usr/local/bin/node"
+      "usr/local/bin/node",
+      "usr/local/bin/pi-openai",
+      "usr/local/lib/pi-owner-auth"
     ],
     "reader-archives": [
       "opt/projects",
       "opt/nikita-debri-archive",
       "opt/nikita-lightcone-archive",
-      "var/lib/nikita-live-archive"
+      "var/lib/nikita-live-archive",
+      "opt/nikita-reader-ui"
     ],
     "salon": [
       "var/lib/nikita-publications",
@@ -35,12 +30,6 @@
       "var/lib/nikita-image",
       "opt/nikita-web",
       "opt/nikita-science"
-    ],
-    "app-platform": [
-      "opt/nikita-project-runtime",
-      "opt/nikita-reader-ui",
-      "usr/local/bin/nikita-project",
-      "etc/pi-web-instance"
     ],
     "website-roots": [
       "var/www"
@@ -60,18 +49,21 @@
       "usr/local/lib/nikita-home-save.py",
       "etc/nikita-home-save"
     ],
-    "nikita-project-runner": [
-      "etc/nikita-project-route/upstream.conf",
-      "etc/systemd/system/nikita-project-runner@.service",
-      "etc/systemd/system/nikita-project-runner.socket",
-      "etc/systemd/system/nikita-project-deps@.service",
-      "etc/systemd/system/nikita-project-deps.socket",
-      "etc/systemd/system/srv-nikita\\x2dprojects-workspace.mount",
-      "usr/local/lib/nikita-project-relay.cjs",
-      "usr/local/lib/nikita-project-http-relay.cjs",
-      "usr/local/lib/nikita-project-deps.py",
-      "usr/local/lib/nikita-project-release.py",
-      "usr/local/lib/nikita-project-runner.py"
+    "curvelab-runner": [
+      "etc/curvelab-route/upstream.conf",
+      "etc/systemd/system/curvelab-runner@.service",
+      "etc/systemd/system/curvelab-runner.socket",
+      "etc/systemd/system/curvelab-deps@.service",
+      "etc/systemd/system/curvelab-deps.socket",
+      "etc/systemd/system/srv-nikita\\x2dprojects-curvelab.mount",
+      "usr/local/lib/curvelab-relay.cjs",
+      "usr/local/lib/curvelab-http-relay.cjs",
+      "usr/local/lib/curvelab-deps.py",
+      "usr/local/lib/curvelab-release.py",
+      "usr/local/lib/curvelab-runner.py",
+      "opt/curvelab-runner-runtime",
+      "usr/local/bin/nikita-project",
+      "etc/systemd/system/curvelab-editor.service"
     ],
     "browser-admin": [
       "srv/pi-workspaces/browser",
@@ -81,9 +73,16 @@
     ],
     "telegram-accounts": [
       "var/lib/pi-telegram-accounts",
+      "etc/pi-web-instance",
       "etc/nikita-history-views.json",
       "usr/local/lib/pi-telegram",
       "etc/tmpfiles.d/pi-tg-panel-dim.conf"
     ]
-  }
+  },
+  "optionalRoots": [
+    "etc/pi-web-speech",
+    "root/.pi/agent/auth.json",
+    "opt/curvelab-editor",
+    "etc/curvelab-editor.env"
+  ]
 }

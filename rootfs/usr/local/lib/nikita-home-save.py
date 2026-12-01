@@ -14,7 +14,7 @@ def main():
  os.chdir('/');config=P('/etc/nikita-home-save');registry=json.loads((config/'projects.json').read_text());roots=[p for paths in registry['projects'].values() for p in paths];roots += [p for p in registry.get('optionalRoots',[]) if os.path.lexists(p)];roots+=sorted(glob.glob('etc/systemd/system/*nikita*')+glob.glob('etc/systemd/system/tg-agent*')+glob.glob('etc/systemd/system/pi-telegram*')+glob.glob('etc/systemd/system/pi-owner-auth*')+glob.glob('etc/systemd/system/pi-web-*.socket.d'))
  if any(P(p).is_absolute() or '..' in P(p).parts or not os.path.lexists(p) for p in roots):raise ValueError('Missing or invalid registered path')
  with tempfile.TemporaryDirectory() as d:
-  root=P(d)/'rootfs';root.mkdir();cmd=['rsync','-aHAXR','--no-devices','--no-specials']+['--exclude='+x for x in ['node_modules/','venv/','.venv/','__pycache__/','.npm/_cacache/','*.pyc','/var/lib/nikita-salon-history/*/*.part']]+roots+[str(root)+'/'];subprocess.run(cmd,check=True,stdout=sys.stderr);subprocess.run(cmd,check=True,stdout=sys.stderr)
+  root=P(d)/'rootfs';root.mkdir();cmd=['rsync','-aHAXR','--no-devices','--no-specials']+['--exclude='+x for x in ['node_modules/','venv/','.venv/','__pycache__/','.npm/_cacache/','*.pyc','/var/lib/nikita-salon-history/*/*.part','/opt/curvelab-editor/data/code-backups/']]+roots+[str(root)+'/'];subprocess.run(cmd,check=True,stdout=sys.stderr);subprocess.run(cmd,check=True,stdout=sys.stderr)
   # Normalize copied SQLite databases inside private staging, never modify the live originals.
   for p in root.rglob('*'):
    # A normalized DB removes its staged SQLite sidecars, which rglob may already have listed.
@@ -27,7 +27,9 @@ def main():
    fd,tmp=tempfile.mkstemp(dir=p.parent);os.close(fd);a=sqlite3.connect(p);b=sqlite3.connect(tmp);a.backup(b);assert b.execute('pragma quick_check').fetchone()==('ok',);b.close();a.close();s=p.stat();os.chown(tmp,s.st_uid,s.st_gid);shutil.copystat(p,tmp,follow_symlinks=False);os.replace(tmp,p)
    for ext in ['-wal','-shm','-journal']:P(str(p)+ext).unlink(missing_ok=True)
   for k in ['var/www/nikita-site/index.html','var/lib/nikita-publications/index.json','var/lib/nikita-live-archive/authors.json','srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/agent_server.py']:assert (root/k).is_file()
-  for k in ['etc/nikita-project-route/upstream.conf','opt/nikita-project-runtime/Dockerfile','var/lib/nikita-salon-history/index.sqlite','var/lib/nikita-salon-history/guest_dm/messages.json','etc/nginx/conf.d/nikita-salon-access.conf']:assert (root/k).is_file()
+  if 'opt/curvelab-editor' in roots:
+   for k in ['opt/curvelab-editor/project/curvelab.html','etc/curvelab-editor.env']:assert (root/k).is_file()
+  for k in ['var/lib/nikita-salon-history/index.sqlite','var/lib/nikita-salon-history/guest_dm/messages.json','etc/nginx/conf.d/nikita-salon-access.conf']:assert (root/k).is_file()
   shutil.copyfile(config/'projects.json',P(d)/'PROJECTS.json');shutil.copyfile(config/'RESTORE.md',P(d)/'RESTORE.md')
   accounts=[]
   for a in pwd.getpwall():

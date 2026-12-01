@@ -33,8 +33,8 @@ def verify():
         if f.is_symlink(): raise ValueError('Unexpected source symlink: '+str(f))
         if f.is_file(): actual.add(f.relative_to(PAYLOAD).as_posix())
     if actual != set(manifest['files']): raise ValueError('Unexpected/missing payload file')
-    links={'opt/tg-agent':'/srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent','usr/local/bin/node':'/opt/node22/bin/node'}
-    for site in ('instance-site-reader','panel-instance-site-acme','pi-web-public','project-app','project-static','restore-acme'):
+    links={'opt/tg-agent':'/srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent','usr/local/bin/node':'/opt/node22/bin/node','usr/local/bin/pi-openai':'/usr/local/lib/pi-owner-auth/pi-openai.mjs'}
+    for site in ('instance-site-reader','panel-instance-site-acme','pi-web-public','curvelab-editor','arri-film','restore-acme'):
         links['etc/nginx/sites-enabled/'+site]='../sites-available/'+site
     if manifest['links']!=links:raise ValueError('Unexpected deployment link')
     seen = set()
