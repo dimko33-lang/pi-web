@@ -2,11 +2,11 @@
 """Install the reference deployment on an EMPTY Ubuntu 24.04 x86_64 VPS, as root."""
 import argparse, fcntl, grp, hashlib, http.client, json, os, platform, pwd, re, shutil, socket, sqlite3, subprocess, sys, tempfile, time
 from pathlib import Path as P
-from install_config import APP,B,DATA,META,RELEASE,STATE,TG,catalog,domain_name,new_instance,seeds
+from install_config import APP,B,DATA,META,RELEASE,STATE,TG,VERSION,catalog,domain_name,new_instance,seeds
 from prepare import REPO,bindings,load,stage,verify
 from pack_release import selected
 
-VERSION='0.16.1'; S=P(STATE); CL='/srv/nikita-projects/curvelab'; MOUNT='srv-nikita\\x2dprojects-curvelab.mount'; NODE='v22.23.4'; ENV={**os.environ,'PATH':'/opt/node22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','DEBIAN_FRONTEND':'noninteractive','PIP_DISABLE_PIP_VERSION_CHECK':'1','npm_config_update_notifier':'false'}
+S=P(STATE); CL='/srv/nikita-projects/curvelab'; ROOM='/srv/nikita-projects/nikita'; NODE='v22.23.4'; ENV={**os.environ,'PATH':'/opt/node22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','DEBIAN_FRONTEND':'noninteractive','PIP_DISABLE_PIP_VERSION_CHECK':'1','npm_config_update_notifier':'false'}
 DEFER={'tg-agent.service','nikita-salon-history.timer','nikita-salon-piwep.timer'}
 
 def run(*argv,env=None,cwd=None,out=False):
@@ -65,13 +65,22 @@ def accounts():
     run('usermod','-a','-G','pi-tools','pi-nikita')
 
 def volume():
-    image=directory('/var/lib/curvelab-sandbox',0o700)/'project.ext4';directory(CL,0o700)
-    if not image.exists():
-        temp=image.with_suffix('.new');temp.unlink(missing_ok=True)
-        with temp.open('xb') as f:f.truncate(3*1024**3)
-        run('mkfs.ext4','-q','-F',temp);temp.replace(image)
-    write('/etc/systemd/system/'+MOUNT,(REPO/'rootfs/etc/systemd/system'/MOUNT).read_bytes(),0o644);run('systemctl','daemon-reload');run('systemctl','enable','--now',MOUNT)
-    if not os.path.ismount(CL):raise ValueError('Project workspace mount failed')
+    for root, disk, size in ((CL,'/var/lib/curvelab-sandbox',3072),(ROOM,'/var/lib/nikita-self-dev',384)):
+        image=directory(disk,0o700)/'project.ext4'
+        directory(root,0o700 if root==CL else 0o755)
+        if not image.exists():
+            temp=image.with_suffix('.new');temp.unlink(missing_ok=True)
+            if root==ROOM:
+                run('fallocate','-l',str(size)+'M',temp);temp.chmod(0o600)
+                run('mkfs.ext4','-q','-m','0','-F',temp)
+            else:
+                with temp.open('xb') as f:f.truncate(size*1024**2)
+                run('mkfs.ext4','-q','-F',temp)
+            temp.replace(image)
+        mount=run('systemd-escape','--path','--suffix=mount',root,out=True).strip()
+        write('/etc/systemd/system/'+mount,(REPO/'rootfs/etc/systemd/system'/mount).read_bytes(),0o644)
+        run('systemctl','daemon-reload');run('systemctl','enable','--now',mount)
+        if not os.path.ismount(root):raise ValueError('Project workspace mount failed: '+root)
 
 def principal(name,info):
     if info['user'] and info['group']:return info
@@ -174,6 +183,49 @@ def runtimes(v):
     science='pi-web-science:'+VERSION;run('docker','build','-t',science,'/opt/nikita-science');write('/opt/nikita-science/image-id',run('docker','image','inspect','--format','{{.Id}}',science,out=True),0o644)
     run('docker','build','-t','curvelab-project-runtime:stage','/opt/curvelab-runner-runtime');run('systemctl','daemon-reload')
 
+def init_workshop():
+    root=P(ROOM)
+    if not os.path.ismount(root):raise ValueError('Room workspace mount missing')
+    libs=root/'test-libs'
+    if not libs.exists():
+        site=P(TG)/'venv/lib/python3.12/site-packages'
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            dest=directory(P(tmp)/'test-libs')
+            for n in ('telethon','telethon-1.45.0.dist-info','pyaes','pyasn1','rsa','python_socks','socks.py','sockshandler.py'):
+                src=site/n
+                if src.is_dir():shutil.copytree(src,dest/n,ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
+                else:shutil.copy2(src,dest/n)
+            run('chmod','-R','a+rX,go-w',dest);dest.rename(libs)
+    work=root/'work'
+    if work.exists():
+        if not (work/'.git').is_dir():raise ValueError('Existing Room files preserved; missing workshop Git metadata')
+        return
+    manifest,schema=verify(); neutral=bindings(schema,new_instance('room.invalid')['bindings'])
+    # Render only software, never the active Telegram checkout or its host bindings.
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        P(tmp).chmod(0o711)
+        dest=directory(P(tmp)/'work',0o755,'1000','1000')
+        prefix=TG[1:]+'/'
+        for name in manifest['files']:
+            if not name.startswith(prefix):continue
+            rel=name[len(prefix):]
+            if rel=='config.py':continue
+            file=dest/rel
+            if file.parent!=dest:directory(file.parent,0o755,'1000','1000')
+            write(file,sub((REPO/'rootfs'/name).read_text(),neutral),0o644,'1000','1000')
+        for name,body in {
+            'config.py':'# Offline imports only; not a Telegram enrollment.\nAPI_ID = 12345\nAPI_HASH = "0" * 32\nSESSION = "/tmp/offline-fixture"\n',
+            '.gitignore':'__pycache__/\n*.py[cod]\nnode_modules/\n*.log\n.venv/\n',
+            'working-rules.md':'', 'character.md':'',
+            'DEVELOPMENT.md':'# Nikita working copy\n\nEdit and test here, commit locally, and use git revert to roll back. The two instruction drafts do not affect production. Use the offline fixture and do not connect to Telegram or include private data. There is no remote or publish step.\n',
+        }.items():write(dest/name,body,0o644,'1000','1000')
+        git=('setpriv','--reuid=1000','--regid=1000','--clear-groups','git','-C',dest,'-c','core.hooksPath=/dev/null')
+        env={**ENV,'HOME':'/nonexistent','GIT_CONFIG_NOSYSTEM':'1'}
+        run(*git,'init','-q','-b','nikita/work',env=env)
+        run(*git,'config','user.name','Nikita',env=env);run(*git,'config','user.email','nikita@local.invalid',env=env)
+        run(*git,'add','.',env=env);run(*git,'commit','-qm','Snapshot of Nikita working sources',env=env)
+        dest.rename(work)
+
 def certificates(v):
     names=sorted({v[k] for k in ('PANEL_HOST','SITE_HOST','SITE_WWW','PUBLIC_HOST','EDITOR_HOST','EDITOR_WWW','ARRI_HOST')});cert=P('/etc/letsencrypt/live/pi-web-instance');tls=os.environ.get('PI_WEB_TLS','acme')
     if tls not in ('acme','self-signed'):raise ValueError('PI_WEB_TLS must be acme or self-signed')
@@ -210,6 +262,7 @@ def health(cfg,https):
     conn=http.client.HTTPConnection('127.0.0.1',5670,timeout=5);conn.request('GET','/api/conversation-profiles',headers={'Cookie':cookies[0].split(';')[0]});r=conn.getresponse();assert r.status==200 and len(json.load(r)['profiles'])==len(catalog(cfg)),'Profile catalog unavailable';conn.close()
 
 def activate(cfg,v):
+    init_workshop()
     enabled=[sub(n,v) for n,state in load(META/'platform.json')['unitStates'].items() if state=='enabled' and n not in DEFER]
     run('systemctl','daemon-reload');run('systemctl','enable','--now',*enabled);health(cfg,False);run('systemctl','enable','--now','nginx');health(cfg,True)
     for n in enabled:run('systemctl','is-active','--quiet',n)

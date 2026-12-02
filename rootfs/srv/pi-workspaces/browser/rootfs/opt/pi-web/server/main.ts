@@ -631,8 +631,26 @@ for (const account of tgAccounts) {
  const catalog=account===originalAccount ? JSON.parse(process.env.PI_WEB_CONVERSATION_PROFILES || '[]')
    : account.catalog?.map(e=>({...e,chatId:account.initial[e.id]??null,chatIds:undefined}));
  if(!Array.isArray(catalog)) throw Error('Missing Telegram profile catalog: '+account.key);
+ // The private grant is created by the owner after confirming Telegram numeric IDs.
+ let room: Parameters<typeof createConversationProfiles>[0]['room'];
+ const curvePeer = catalog.find(e=>e.id==='curvelab')?.chatId;
+ if (privatePanel && account===originalAccount && Number.isSafeInteger(curvePeer) && curvePeer<0) {
+  const file='/etc/pi-web-instance/room-grants.json';
+  function users(): number[] {
+   try {
+    const st=fs.lstatSync(file);
+    if (st.isFile() && st.uid===0 && !(st.mode&0o022) && st.size<=4096) {
+     const grant=JSON.parse(fs.readFileSync(file,'utf8'));
+     if (grant.curvelab_chat===curvePeer && Array.isArray(grant.curvelab_users) && grant.curvelab_users.length<=8
+         && grant.curvelab_users.every(id=>Number.isSafeInteger(id) && id>0)) return grant.curvelab_users;
+    }
+   } catch { /* Missing/unverified grants deny access. */ }
+   return [];
+  }
+  if (users().length) room={socket:path.join(account.inspection,'curvelab-profiles.sock'),peer:curvePeer,users};
+ }
  app.use(account===originalAccount?[prefix+'/profiles','/api/conversation-profiles']:prefix+'/profiles', requireAuth, createConversationProfiles({
-  directory: TG_DATA_DIR, catalog, bound:account!==originalAccount,
+  directory: TG_DATA_DIR, catalog, bound:account!==originalAccount, room,
   title:account===originalAccount?(process.env.PI_WEB_CONVERSATION_TITLE || 'Conversations'):account.label,
   basePrompt: () => {
     const source = account.base;

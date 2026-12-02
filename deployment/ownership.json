@@ -717,6 +717,11 @@
       "mode": "0644",
       "user": "root"
     },
+    "etc/systemd/system/srv-nikita\\x2dprojects-nikita.mount": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "etc/systemd/system/tg-agent.service": {
       "group": "root",
       "mode": "0644",
@@ -1452,6 +1457,11 @@
       "mode": "0600",
       "user": "pi-nikita"
     },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/avatar_tool.py": {
+      "group": "pi-nikita",
+      "mode": "0600",
+      "user": "pi-nikita"
+    },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/circle_command.py": {
       "group": "root",
       "mode": "0644",
@@ -1567,6 +1577,11 @@
       "mode": "0644",
       "user": "root"
     },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/name_addressing.py": {
+      "group": "pi-nikita",
+      "mode": "0600",
+      "user": "pi-nikita"
+    },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/participant_memory.py": {
       "group": "pi-nikita",
       "mode": "0644",
@@ -1585,6 +1600,11 @@
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/qwen_tts.py": {
       "group": "pi-nikita",
       "mode": "0644",
+      "user": "pi-nikita"
+    },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/reaction_followup.py": {
+      "group": "pi-nikita",
+      "mode": "0600",
       "user": "pi-nikita"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/read_chat.py": {
@@ -1613,6 +1633,11 @@
       "user": "pi-nikita"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/rich_replies.py": {
+      "group": "pi-nikita",
+      "mode": "0600",
+      "user": "pi-nikita"
+    },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/room_access.py": {
       "group": "pi-nikita",
       "mode": "0600",
       "user": "pi-nikita"

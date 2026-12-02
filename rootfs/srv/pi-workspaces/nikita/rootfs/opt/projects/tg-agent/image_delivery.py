@@ -1,40 +1,152 @@
 """Generate one photo and reply only to the pinned genuine Telegram source message."""
 import asyncio
 import base64
+from datetime import datetime, timezone
 import hashlib
 import io
 import json
 import logging
 import math
 from pathlib import Path
+import re
 import time
 
 log = logging.getLogger('nikita')
 SOCKET = '/run/nikita-image/worker.sock'
 MAX_PHOTO = 9 * 1024 * 1024
 MAX_RESPONSE = 13 * 1024 * 1024
+QUOTA_KEY = 'image_quota_threshold_percent'
 
 
-async def request_photo(prompt):
+class QuotaConfirmationRequired(Exception):
+    pass
+
+
+async def image_rpc(request, timeout):
     reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(SOCKET, limit=MAX_RESPONSE), 3)
     try:
-        writer.write(json.dumps(prompt if isinstance(prompt, dict) else {'prompt': prompt}, ensure_ascii=False).encode() + b'\n')
+        writer.write(json.dumps(request, ensure_ascii=False).encode() + b'\n')
         await writer.drain()
-        raw = await asyncio.wait_for(reader.readline(), 265)
+        raw = await asyncio.wait_for(reader.readline(), timeout)
         if len(raw) > MAX_RESPONSE:
             raise ValueError('Image service returned an oversized response')
-        data = json.loads(raw)
-        if data.get('ok') is not True:
-            raise ValueError(str(data.get('error') or 'Image generation failed')[:500])
-        photo = base64.b64decode(data['image_base64'], validate=True)
-        if not 0 < len(photo) <= MAX_PHOTO or not photo.startswith(b'\xff\xd8') or data.get('mime_type') != 'image/jpeg':
-            raise ValueError('Image service returned an invalid photo')
-        if hashlib.sha256(photo).hexdigest() != data.get('sha256'):
-            raise ValueError('Image service photo checksum mismatch')
-        return photo, {key: data[key] for key in ('width', 'height', 'sha256')}
+        return json.loads(raw)
     finally:
         writer.close()
         await writer.wait_closed()
+
+
+async def request_photo(prompt):
+    data = await image_rpc(prompt if isinstance(prompt, dict) else {'prompt': prompt}, 265)
+    if data.get('confirmation_required') is True:
+        raise QuotaConfirmationRequired(data['usage'])
+    if data.get('ok') is not True:
+        raise ValueError(str(data.get('error') or 'Image generation failed')[:500])
+    photo = base64.b64decode(data['image_base64'], validate=True)
+    if not 0 < len(photo) <= MAX_PHOTO or not photo.startswith(b'\xff\xd8') or data.get('mime_type') != 'image/jpeg':
+        raise ValueError('Image service returned an invalid photo')
+    if hashlib.sha256(photo).hexdigest() != data.get('sha256'):
+        raise ValueError('Image service photo checksum mismatch')
+    return photo, {key: data[key] for key in ('width', 'height', 'sha256')}
+
+
+def threshold_for(runtime):
+    return runtime.state(runtime.bot.OWNER_ID).get(QUOTA_KEY)
+
+
+async def read_quota(runtime):
+    try:
+        response = await image_rpc({'operation': 'usage'}, 12)
+        if response.get('ok') is True:
+            return {**response['usage'], 'threshold_percent': threshold_for(runtime)}
+    except (ValueError, KeyError, OSError, TimeoutError):
+        pass
+    return {'available': False, 'scope': 'shared_codex', 'windows': [], 'threshold_percent': threshold_for(runtime)}
+
+
+def quota_command(state, event):
+    message = event.message
+    text = (message.raw_text or '').strip().split(maxsplit=1)
+    if not text or text[0] != '/image_limit' or getattr(message, 'fwd_from', None) or getattr(message, 'media', None):
+        return None
+    if len(text) == 2:
+        value = text[1]
+        if value == 'off':
+            state.set(QUOTA_KEY, None)
+        elif re.fullmatch(r'(?:100|[1-9]?[0-9])', value):
+            state.set(QUOTA_KEY, int(value))
+        else:
+            return 'Укажи процент остатка от 0 до 100: /image_limit 10. Выключить: /image_limit off.'
+    value = state.get(QUOTA_KEY)
+    return ('Порог не задан. Чтобы включить подтверждение, напиши, например, /image_limit 10.'
+        if value is None else f'Порог: {value}% остатка общего лимита Codex. При таком остатке и ниже (или если счётчик недоступен) спрошу подтверждение.')
+
+
+def confirmation_key(runtime, event):
+    message = event.message
+    if (getattr(message, 'fwd_from', None) or getattr(message, 'media', None)
+            or getattr(getattr(message, 'reply_to', None), 'reply_to_peer_id', None)
+            or (message.raw_text or '').strip().casefold() not in ('да', 'нет')):
+        return None
+    key = (event.chat_id, message.reply_to_msg_id)
+    return key if key in runtime.image_confirmations else None
+
+
+async def confirm_image(runtime, event, profile):
+    key = confirmation_key(runtime, event)
+    if key is None:
+        return False
+    deadline, sender, ctx, request, prompt, operation = runtime.image_confirmations[key]
+    if ctx is None or event.sender_id != sender or event.id <= key[1]:
+        return True
+    # Keep a bounded receipt so repeated Replies never fall through to the model.
+    runtime.image_confirmations[key] = (deadline, sender, None, None, None, None)
+    if (deadline <= time.monotonic() or (profile and (profile.get('replyMode') == 'off'
+            or not profile.get('toolsOn', True))) or not runtime.bridge_allowed(ctx)):
+        await runtime.client.send_message(event.chat_id, 'Подтверждение уже недействительно. Если нужно, попроси заново.', reply_to=event.id)
+    elif event.message.raw_text.strip().casefold() == 'нет':
+        await runtime.client.send_message(event.chat_id, 'Не рисую.', reply_to=event.id)
+    else:
+        state = runtime.state(ctx['uid'])
+        with state.db:
+            claimed = state.db.execute("UPDATE image_deliveries SET status='generating', updated=? WHERE chat_id=? AND source_id=? AND status='awaiting_confirmation'",
+                (time.time(), event.chat_id, ctx['image_target']['reply_to'])).rowcount
+        if claimed:
+            try:
+                await deliver_image(runtime, ctx, request, prompt, request_photo, operation, threshold_for(runtime), confirmed=True)
+            except Exception:
+                await runtime.client.send_message(event.chat_id, 'Не удалось подтвердить доставку картинки. Автоматически не повторяю.', reply_to=event.id)
+    return True
+
+
+async def ask_image_confirmation(runtime, ctx, request, prompt, operation, usage, threshold):
+    chat, source = (ctx['image_target'][key] for key in ('chat_id', 'reply_to'))
+    sender = ctx.get('actor_id') if ctx.get('channel') else chat
+    if type(sender) is not int or sender <= 0:
+        raise ValueError('Quota confirmation requires an identifiable Telegram sender; no image was generated')
+    if usage['available']:
+        windows = '; '.join(f"{w['remaining_percent']}% (сброс " +
+            (datetime.fromtimestamp(w['resets_at'], timezone.utc).strftime('%d.%m %H:%M UTC') if w['resets_at'] is not None else 'не указан') + ')'
+            for w in usage['windows'])
+        text = f'Остаток общего лимита Codex: {windows}. Порог: {threshold}%.'
+    else:
+        text = 'Счётчик общего лимита Codex недоступен. Остаток и время сброса неизвестны.'
+    text += '\n\nРисовать? Ответь «да» или «нет» именно на это сообщение в течение 5 минут.'
+    ctx['image_warning'] = True  # Never send a second model-written reply after attempting the warning.
+    sent = await asyncio.wait_for(runtime.client.send_message(chat, text, reply_to=source, parse_mode=None), 12)
+    if type(getattr(sent, 'id', None)) is not int:
+        raise ValueError('Could not confirm delivery of the quota warning; no image was generated')
+    pending = runtime.image_confirmations
+    now = time.monotonic()
+    for key in [key for key, entry in pending.items() if entry[0] <= now]:
+        del pending[key]
+    if len(pending) >= 8:
+        del pending[next(iter(pending))]
+    # Hold the exact validated request for confirmation, never a new model-issued command.
+    saved = {k: ctx[k] for k in ('uid', 'channel', 'image_target')}
+    saved['image_cancel'] = asyncio.Event()
+    pending[(chat, sent.id)] = (now + 300, sender, saved, request, prompt, operation)
+    return {'sent': False, 'confirmation_required': True}
 
 
 def records(state):
@@ -118,14 +230,32 @@ async def generate_and_reply(runtime, ctx, params, generator=request_photo, oper
         state.db.execute('INSERT INTO image_deliveries VALUES (?,?,?,?,NULL,?)',
             (chat, source, hashlib.sha256(prompt.encode()).hexdigest(), 'generating', time.time()))
     ctx['image_attempted'] = True
-    task = asyncio.create_task(generator(request))
+    threshold = threshold_for(runtime) if operation != 'adjust' else None
+    return await deliver_image(runtime, ctx, request, prompt, generator, operation, threshold)
+
+
+async def deliver_image(runtime, ctx, request, prompt, generator, operation, threshold, *, confirmed=False):
+    target, cancelled = ctx['image_target'], ctx['image_cancel']
+    chat, source = target['chat_id'], target['reply_to']
+    state = runtime.state(ctx['uid'])
+    data = request
+    if operation != 'adjust' and (threshold is not None or confirmed):
+        data = {**(request if isinstance(request, dict) else {'prompt': request}),
+                'quota': {'threshold_percent': threshold, 'confirmed': confirmed}}
+    task = asyncio.create_task(generator(data))
     stopping = asyncio.create_task(cancelled.wait())
     phase = 'generating'
     try:
         done, _ = await asyncio.wait((task, stopping), return_when=asyncio.FIRST_COMPLETED)
         if stopping in done or cancelled.is_set():
             raise asyncio.CancelledError()
-        photo, metadata = await task
+        try:
+            photo, metadata = await task
+        except QuotaConfirmationRequired as exc:
+            if confirmed or not runtime.bridge_allowed(ctx):
+                raise ValueError('No valid quota confirmation; no image was generated') from None
+            update(state, chat, source, 'awaiting_confirmation')
+            return await ask_image_confirmation(runtime, ctx, request, prompt, operation, exc.args[0], threshold)
         if not ctx.get('channel') and not runtime.access.allowed(ctx['uid']):
             raise ValueError('Private conversation access was revoked')
         if cancelled.is_set():

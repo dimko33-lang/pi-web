@@ -11,6 +11,8 @@ BUILTINS = frozenset(('read', 'bash', 'edit', 'write'))
 
 
 def tools_for(role, *, telegram_message=False, telegram_group=False):
+    if role == 'self_dev':
+        return tuple(POLICY['self_dev'])
     scopes = {'telegram_message': telegram_message, 'telegram_group': telegram_group}
     active = POLICY['common'] + ([] if role in scopes else POLICY.get(role, []))
     for scope, enabled in scopes.items():

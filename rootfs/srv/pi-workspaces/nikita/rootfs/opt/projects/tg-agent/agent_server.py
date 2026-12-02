@@ -10,6 +10,7 @@ import re
 import signal
 import sys
 from agent_runtime import Runtime, AUTHORIZED_CHATS, CURVELAB_CHAT_ID
+from reaction_followup import ReactionFollowup
 from telegram_blocks import message_parts, verify_blocks
 from urllib.parse import urlparse
 
@@ -139,7 +140,66 @@ class ModelError(RuntimeError):
     """A safe, actionable diagnostic for the owner, not raw provider stderr."""
 
 
+# Provider messages can echo prompts, credentials, account IDs, or arbitrary text.
+# Retain only structured, allowlisted diagnostics; never write the original body.
+_PROVIDER_STATUS = re.compile(
+    r'^(?:(?:[a-z][a-z0-9_.-]* API error|OpenAI OAuth token request failed) \(([45][0-9]{2})\):'
+    r'|(?:HTTP )?([45][0-9]{2})(?=[:\s]|$):?)\s*', re.I | re.ASCII)
+_PROVIDER_LABELS = frozenset('''
+    subscription_sharing_usage_limit_exceeded subscription_sharing_workplace_individual_usage_limit_exceeded
+    usage_limit_reached usage_limit_exceeded insufficient_quota quota_exceeded rate_limit_exceeded
+    rate_limit_error too_many_requests invalid_api_key invalid_request_error invalid_request invalid_token
+    token_expired invalid_grant invalid_state authentication_error permission_error permission_denied
+    insufficient_permissions forbidden unsupported_model model_not_found model_not_available invalid_model
+    context_length_exceeded content_filter server_error internal_error service_unavailable overloaded_error
+    upstream_request_failed upstream_stream_read_error billing_hard_limit_reached billing_not_active
+    invalid_value invalid_type missing_required_parameter unsupported_parameter account_deactivated
+    request_timeout api_error overloaded max_output_tokens
+'''.split())
+
+
+def provider_error_fields(stderr):
+    text = stderr[:8192].lstrip().removeprefix('Error: ').strip()
+    body = text
+    fields = {}
+    if match := _PROVIDER_STATUS.match(text):
+        fields['http_status'] = match[1] or match[2]
+        body = _PROVIDER_STATUS.sub('', text[match.end():], count=1)
+    if body.startswith('{'):
+        try:
+            data, _ = json.JSONDecoder().raw_decode(body)
+            data = data.get('error', data)
+            if isinstance(data, str) and data in _PROVIDER_LABELS:
+                fields['code'] = data  # OAuth often uses a string instead of an error object.
+            if isinstance(data, dict):
+                for key in ('type', 'code', 'reason'):
+                    value = data.get(key)
+                    if isinstance(value, str) and value in _PROVIDER_LABELS:
+                        fields[key] = value
+        except (ValueError, RecursionError):
+            pass
+    elif match := re.match(r'^(?:Error Code )?([a-z_]+):', body, re.ASCII):
+        if match[1] in _PROVIDER_LABELS:
+            fields['code'] = match[1]
+    if 'reason' not in fields:
+        low = text.lower()
+        for phrase, reason in (
+            ('subscription sharing usage limit', 'subscription_sharing_usage_limit'),
+            ('oauth refresh failed', 'oauth_refresh_failed'),
+            ('ended before a terminal response event', 'stream_ended_without_terminal_event'),
+            ('ended without a stop reason', 'stream_ended_without_stop_reason'),
+            ('connection error', 'connection_error'),
+            ('timed out', 'timeout'),
+        ):
+            if phrase in low:
+                fields['reason'] = reason
+                break
+    return fields or {'reason': 'unclassified'}
+
+
 def provider_error(stderr):
+    fields = provider_error_fields(stderr)
+    log.warning('Provider failure: %s', ' '.join(f'{key}={value}' for key, value in fields.items()))
     low = stderr.lower()
     if any(term in low for term in ('invalid_grant', 'oauth refresh failed', 'invalid_state')):
         return ModelError('Не могу обратиться к GPT: истекла или отозвана авторизация OpenAI. '
@@ -226,7 +286,7 @@ async def model(state, notes, format_retry=False, repair=None):
         await proc.wait()
         raise
     if proc.returncode:
-        log.error('Pi failed code=%s stderr=%s', proc.returncode, stderr.decode(errors='replace')[-1000:])
+        log.error('Pi failed code=%s', proc.returncode)
         raise provider_error(stderr.decode(errors='replace'))
     raw = stdout.decode(errors='replace')
     try:
@@ -702,6 +762,8 @@ async def main():
                 await runtime.handle_channel(event)
             except Exception:
                 log.exception('Project channel handler failed id=%s', event.id)
+
+    ReactionFollowup(client, me.id, state.db, runtime.reaction_replies_allowed).register()
 
     # Prime the update stream on this connection, including the project's channel.
     await client.get_dialogs(limit=100)

@@ -56,6 +56,7 @@
       "etc/systemd/system/curvelab-deps@.service",
       "etc/systemd/system/curvelab-deps.socket",
       "etc/systemd/system/srv-nikita\\x2dprojects-curvelab.mount",
+      "etc/systemd/system/srv-nikita\\x2dprojects-nikita.mount",
       "usr/local/lib/curvelab-relay.cjs",
       "usr/local/lib/curvelab-http-relay.cjs",
       "usr/local/lib/curvelab-deps.py",

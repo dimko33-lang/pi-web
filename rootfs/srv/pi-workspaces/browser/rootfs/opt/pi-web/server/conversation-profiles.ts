@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import net from 'node:net';
 import { Router } from 'express';
 
 type Profile = {
@@ -27,6 +28,13 @@ function panelSettings(settings: Profile, entry: CatalogEntry) {
 }
 // Keep the former tag-only value readable without silently widening old settings.
 const modes = ['mention_reply', 'addressed', 'mentions', 'all', 'off'];
+const roomText = {character:8000, customPrompt:20000, basePrompt:30000, tail:4000};
+const roomFlags = ['systemPrompt','customOn','baseOn','tailOn','memory','personOn','groupOn','backgroundOn'];
+const roomFields = [...Object.keys(roomText), ...roomFlags, ...windows.map(([, count]) => count), 'replyMode'];
+type RoomGrant = { socket: string; peer: number; users: () => readonly number[] };
+type RoomChange = { revision:number; actor:number; at:number; keys:string[]; before:Record<string,unknown>; after:Record<string,unknown>; undo?:number };
+const plain = (v: any) => v && typeof v === 'object' && !Array.isArray(v);
+const own = (v: any, keys: string[]) => Object.fromEntries(keys.map(k => [k, Object.hasOwn(v,k) ? v[k] : null]));
 
 export function createConversationProfiles(options: {
   catalog: CatalogEntry[]; title: string; bound: boolean;
@@ -34,6 +42,7 @@ export function createConversationProfiles(options: {
   basePrompt: () => string;
   models: () => string[]; thinking: (model: string) => Promise<{ levels: string[]; level: string }>;
   notice?: (entry: CatalogEntry) => string;
+  room?: RoomGrant;
 }) {
   const entries = (data: any): CatalogEntry[] => !options.bound ? options.catalog : [...options.catalog, ...(data.extra || [])].map(e => {
     const chatId = Object.hasOwn(data.bindings || {}, e.id) ? data.bindings[e.id] : e.chatId;
@@ -131,6 +140,77 @@ export function createConversationProfiles(options: {
     fs.mkdirSync(options.directory,{recursive:true}); const tmp=file+'.'+crypto.randomUUID()+'.tmp';
     try { fs.writeFileSync(tmp,JSON.stringify(data,null,2),{mode:0o640,flag:'wx'}); fs.chmodSync(tmp,0o640); fs.renameSync(tmp,file); }
     finally { fs.rmSync(tmp,{force:true}); }
+  }
+  function roomRequest(req: any) {
+    const grant = options.room;
+    if (!grant || !plain(req) || req.peer !== grant.peer || !grant.users().includes(req.actor)
+        || !Number.isSafeInteger(req.message) || req.message <= 0) throw Error('CurveLab editor access required');
+    const shape: Record<string,string[]> = {read:[], history:[], save:['revision','patch'], undo:['revision','change']};
+    if (typeof req.action!=='string' || !Object.hasOwn(shape,req.action)) throw Error('Invalid settings request');
+    const fields = ['peer','actor','message','action',...shape[req.action]];
+    if (Object.keys(req).length!==fields.length || !fields.every(k=>Object.hasOwn(req,k))) throw Error('Invalid settings request');
+    // Same event loop, revision and atomic publish used by the existing owner profile routes.
+    // Do not insert an await between reading the authoritative store and publishing it.
+    const data = read();
+    const entry = entries(data).find(e=>e.id==='curvelab' && e.chatId===grant.peer && (!e.kind || e.kind==='group'));
+    if (!entry || !data.profiles[entry.id]) throw Error('CurveLab must have an active independent profile');
+    const current = data.profiles[entry.id];
+    const history: RoomChange[] = data.curvelabHistory ?? [];
+    if (!Array.isArray(history)) throw Error('Invalid CurveLab history');
+    const last = history.at(-1);
+    if (req.action==='read') return {revision:data.revision,settings:own(current,roomFields),lastChange:last?.revision??null};
+    if (req.action==='history') return {revision:data.revision, changes:history.map(({revision,actor,at,keys,undo})=>({revision,actor,at,keys,undo}))};
+    if (req.revision!==data.revision) throw Error('Settings changed. Read the current profile before trying again.');
+    let patch = req.patch;
+    if (req.action==='undo') {
+      if (!last || req.change!==last.revision) throw Error('Only the latest CurveLab change can be undone');
+      if (last.keys.some(k=>!roomFields.includes(k) || (current[k]??null)!==last.after[k])) throw Error('The owner edited these fields after this change; refusing to overwrite');
+      patch = last.before;
+    }
+    if (!plain(patch) || Object.keys(patch).length===0 || Object.keys(patch).some(k=>!roomFields.includes(k))) throw Error('Only CurveLab behavior fields can be changed');
+    for (const [k,v] of Object.entries(patch)) {
+      if (v===null && req.action==='undo') continue; // Restore an absent legacy field.
+      if (k in roomText ? typeof v!=='string' || v.length>roomText[k as keyof typeof roomText]
+          : roomFlags.includes(k) ? typeof v!=='boolean'
+          : k==='replyMode' ? !modes.includes(v as string) || (v==='off' && req.action!=='undo')
+          : typeof v!=='number' || !Number.isInteger(v) || v<0 || v>500) throw Error('Invalid CurveLab field: '+k);
+    }
+    const next = {...current};
+    for (const [k,v] of Object.entries(patch)) { if (v===null) delete next[k]; else next[k]=v; }
+    if (req.action==='save' && windows.some(([on,count])=>Object.hasOwn(patch,on) || Object.hasOwn(patch,count))) {
+      for (const [on,count] of windows) next[on] ??= current.memory && ((current[count]??0)>0);
+      if (windows.some(([on,count])=>next[on] && !next[count])) throw Error('An enabled memory window must have a positive size');
+      next.memory = windows.some(([on])=>next[on]);
+    } else if (req.action==='save' && Object.hasOwn(patch,'memory') && windows.some(([on])=>current[on]!==undefined)) {
+      throw Error('Use the individual group memory switches');
+    }
+    const keys=roomFields.filter(k=>(current[k]??null)!==(next[k]??null));
+    if (!keys.length) return {changed:false,revision:data.revision};
+    const revision = data.revision+1;
+    const change: RoomChange = {revision, actor:req.actor, at:Date.now(), keys,
+      before:own(current,keys),after:own(next,keys),...(req.action==='undo'?{undo:req.change}:{})};
+    publish({...data,revision,profiles:{...data.profiles,[entry.id]:next},curvelabHistory:[...history,change].slice(-30)});
+    return {changed:true,revision,keys};
+  }
+  if (options.room) {
+    const socket = options.room.socket;
+    // The existing inspection runtime dir is setgid pi-nikita and not writable by the group.
+    // No HTTP route or owner session is granted to the bot.
+    fs.rmSync(socket,{force:true});
+    const server=net.createServer({allowHalfOpen:true}, s=>{
+      const chunks:Buffer[]=[]; let bytes=0;
+      s.setTimeout(3000,()=>s.destroy()); s.on('error',()=>s.destroy());
+      s.on('data',b=>{bytes+=b.length;if(bytes>96*1024)s.destroy();else chunks.push(b);});
+      s.on('end',()=>{
+        let answer;
+        try { answer=roomRequest(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+        catch(e) { answer={error:(e as Error).message.slice(0,200)}; }
+        s.end(JSON.stringify(answer)+'\n');
+      });
+    });
+    server.on('error',()=>console.error('CurveLab profile socket unavailable'));
+    server.listen(socket,()=>fs.chmodSync(socket,0o660));
+    server.unref();
   }
   if(options.bound) router.post('/binding', (req,res) => {
     try {
