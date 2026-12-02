@@ -1093,7 +1093,7 @@
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/avatar_tool.py": {
       "mode": "0644",
-      "sha256": "2721b9ed7abc85055ed352fc659c5e0a597640825be891e2230e13dd9e513cc0",
+      "sha256": "a6bad38ed2c13866c84859177ea714ed125e41fa83f52760d18854f8ce140ba0",
       "source": "adapted"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/circle_command.py": {

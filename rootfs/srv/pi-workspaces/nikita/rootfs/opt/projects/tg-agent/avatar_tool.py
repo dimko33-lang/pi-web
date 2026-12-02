@@ -4,7 +4,6 @@ import base64
 import io
 import logging
 
-from PIL import Image, ImageOps
 from telethon.tl.functions.photos import UploadProfilePhotoRequest
 
 from image_delivery import QuotaConfirmationRequired, image_operation, request_photo, threshold_for
@@ -30,6 +29,8 @@ def avatar_allowed(ctx, owner, piweb):
 
 
 def square_jpeg(raw):
+    # The offline workshop imports routing without the live worker's Pillow ABI.
+    from PIL import Image, ImageOps
     with Image.open(io.BytesIO(raw)) as image:
         if image.format != 'JPEG' or not all(1 <= n <= 4096 for n in image.size):
             raise ValueError('The portrait is not a supported JPEG')
