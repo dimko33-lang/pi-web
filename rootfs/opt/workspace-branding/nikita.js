@@ -25,6 +25,7 @@ a:hover,.message strong,.salon-nav a:is(:hover,:focus-visible,[aria-current]){co
 .reader-tools button:hover,.reader-tools button:focus-visible{background:var(--chip);color:var(--ink)}
 .reader-tools button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .reader-tools button:disabled{opacity:.55;cursor:default}
+#installed-release{margin:16px 0 0;color:var(--dim);font:11px/1.5 system-ui}
 `;
 document.head.append(readerStyle);
 root.dataset.theme = 'dark';
@@ -35,6 +36,15 @@ function readerTools(order) {
 
     const host=document.querySelector('header')||document.body;
     host.append(readerTools());
+    const release=document.createElement('footer');
+    release.id='installed-release';
+    release.textContent='Installed release: not recorded';
+    document.querySelector('main').append(release);
+    fetch('/_site/installed-release',{cache:'no-store'}).then(async response=>{
+      if(!response.ok)return;
+      const version=(await response.text()).trim();
+      if(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version))release.textContent=`Installed release: v${version}`;
+    }).catch(()=>{});
   },{once:true});
   const label = "Nikita";
   const apply = () => { if (document.title !== label) document.title = label; };

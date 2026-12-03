@@ -291,6 +291,8 @@ def activate(cfg,v):
         status=run('curl','-sS','--noproxy','*','--max-time','8','--cacert','/etc/letsencrypt/live/pi-web-instance/fullchain.pem','--resolve',host+':443:127.0.0.1','-o','/dev/null','-w','%{http_code}','https://'+host+path,out=True)
         if status not in allowed:raise RuntimeError('Unexpected fresh-host route status: '+path+' ('+status+')')
     write(S/'access.txt','https://'+v['PANEL_HOST']+'/?key='+cfg['entryKey']+'\n');directory('/root/PiWebRuntime/bin',0o700);write('/root/PiWebRuntime/bin/nikita-telegram','#!/bin/sh\nexec systemctl status tg-agent --no-pager\n',0o700)
+    # Expose only the version, not the installer state directory with private inputs.
+    write('/opt/workspace-branding/installed-release',(S/'version').read_bytes(),0o644)
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('--plan',action='store_true');a=ap.parse_args();mf,sc=verify()
