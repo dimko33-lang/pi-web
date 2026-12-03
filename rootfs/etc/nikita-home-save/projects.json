@@ -56,6 +56,7 @@
       "etc/systemd/system/curvelab-deps@.service",
       "etc/systemd/system/curvelab-deps.socket",
       "etc/systemd/system/srv-nikita\\x2dprojects-curvelab.mount",
+      "etc/systemd/system/srv-nikita\\x2dprojects-nikita.mount",
       "usr/local/lib/curvelab-relay.cjs",
       "usr/local/lib/curvelab-http-relay.cjs",
       "usr/local/lib/curvelab-deps.py",
@@ -81,6 +82,8 @@
   },
   "optionalRoots": [
     "etc/pi-web-speech",
+    "etc/pi-web-instance/nikita-notes/consents.json",
+    "var/lib/nikita-notes/drafts.sqlite3",
     "root/.pi/agent/auth.json",
     "opt/curvelab-editor",
     "etc/curvelab-editor.env"

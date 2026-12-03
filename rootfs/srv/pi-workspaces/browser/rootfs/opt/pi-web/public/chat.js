@@ -1,5 +1,8 @@
 'use strict';
 (() => {
+  const projectWindow = document.body.dataset.projectWindow === 'curvelab';
+  const windowPath = url => projectWindow && /^\/(?:api|files)(?:\/|$)/.test(url) ? '/curvelab' + url : url;
+  const fetch = (url, options) => window.fetch(windowPath(url), options);
   const $ = id => document.getElementById(id);
   const chatMsgs = $('chatMsgs'), chatInput = $('chatInput');
   if (chatMsgs) window.__responseFooter = window.PiWebLastMessageTime.create({ feed: chatMsgs });
@@ -55,6 +58,7 @@
   /* Server-pushed source changes. */
   function watch() {
     let es;
+    if (projectWindow) return;
     try { es = new EventSource('/api/watch'); } catch (e) { return; }
     /* Reload changed assets while preserving the unsent draft. */
     es.addEventListener('shell', () => {
@@ -132,7 +136,7 @@
   const tgMem200 = $('tgMem200');
   const tgMemHist = $('tgMemHist');
   const tgMemNew = $('tgMemNew');
-  const tgPrompt = $('tgPrompt');
+  const tgPi = $('tgPi');
   const tgCustom = $('tgCustom');
   const tgChar = $('tgChar');
   const tgTail = { piwep: $('tgTailPiwep'), debri: $('tgTailDebri'),
@@ -146,7 +150,7 @@
   /* Browser preferences supplement the authoritative server settings. */
   const TK = 'chat';
   const K_MEM = 'pi-web.agentMemory.' + TK;
-  const K_PROMPT = 'pi-web.agentPrompt.' + TK;
+  const K_CHAR_ON = 'pi-web.agentPrompt.' + TK; // Existing character cache, not the Pi setting.
   const K_CUSTOM = 'pi-web.agentCustomPrompt.' + TK;
   const K_CHAR = 'pi-web.agentCharacter.' + TK;
   const K_ROOT = 'pi-web.agentRoot.' + TK;
@@ -161,12 +165,12 @@
   let agentMemory = flag(K_MEM);
   let agentMemLimit = 200;
   let agentMemResetAt = 0;
-  let agentPrompt = flag(K_PROMPT);
-  /* Custom instructions are independent of the saved-character switch. */
+  let agentPiOn = false;
+  let agentCharacterOn = flag(K_CHAR_ON);
+  /* Custom instructions are independent of Pi and Character. */
   let agentCustomOn = true;
   let agentCustom = '';
   try { agentCustom = localStorage.getItem(K_CUSTOM) || ''; } catch (e) {}
-  /* System activates the saved shared character without deleting it. */
   let agentChar = '';
   try { agentChar = localStorage.getItem(K_CHAR) || ''; } catch (e) {}
   /* Tail notes: appended to the very end of each Telegram request, per chat. */
@@ -190,7 +194,8 @@
   function applyExecutionState(d) {
     executionRefreshedAt=Date.now();
     if (d.settings) {
-      agentPrompt = d.settings.systemPrompt !== false;
+      agentPiOn = d.settings.piOn === true;
+      agentCharacterOn = d.settings.systemPrompt !== false;
       agentChar = String(d.settings.character || '');
       agentCustom = String(d.settings.customPrompt || '');
       agentCustomOn = d.settings.customOn !== false;
@@ -215,13 +220,15 @@
     if (tgMem200) tgMem200.classList.toggle('on', agentMemLimit === 200);
     /* history lights up only while the retained conversation is actually attached. */
     if (tgMemHist) tgMemHist.classList.toggle('on', agentMemResetAt === 0);
-    if (tgPrompt) tgPrompt.classList.toggle('on', agentPrompt);
-    for (const [button, text, enabled] of [[tgCustom, agentCustom, agentCustomOn], [tgChar, agentChar, agentPrompt]]) {
+    if (tgPi) {
+      tgPi.classList.toggle('on', agentPiOn);
+      tgPi.setAttribute('aria-pressed', String(agentPiOn));
+    }
+    for (const [button, text, enabled] of [[tgCustom, agentCustom, agentCustomOn], [tgChar, agentChar, agentCharacterOn]]) {
       if (!button) continue;
-      const active = enabled && !!text.trim();
-      button.classList.toggle('on', active);
-      button.setAttribute('aria-pressed', String(active));
-      button.title = (active ? 'On' : 'Off') + ' · Click to toggle; hold or press F2 to edit';
+      button.classList.toggle('on', enabled);
+      button.setAttribute('aria-pressed', String(enabled));
+      button.title = (enabled ? 'On' : 'Off') + (text.trim() ? '' : ' · No text saved') + ' · Click to toggle; hold or press F2 to edit';
     }
     for (const key of Object.keys(agentTail)) {
       if (tgTail[key]) {
@@ -274,7 +281,7 @@
     pmptHint.textContent = !n
       ? (isTail ? 'empty → no tail note' : pmptMode === 'char' ? 'empty → no character' : 'empty → no prompt')
       : (n + ' chars — ' + (isTail ? 'appended at the very end of this chat\u2019s requests'
-        : (pmptMode === 'char' ? agentPrompt : agentCustomOn) ? 'enabled' : 'paused'));
+        : (pmptMode === 'char' ? agentCharacterOn : agentCustomOn) ? 'enabled' : 'paused'));
   }
   function savedPrompt() {
     return pmptMode === 'char' ? agentChar : pmptMode === 'custom' ? agentCustom
@@ -360,19 +367,18 @@
       /* Resolve server-owned settings. */
       const srvCustom = String(s.customPrompt || '');
       const srvChar = String(s.character || '');
-      const hadLocal = !!agentCustom.trim() || !!agentChar.trim();
       /* An empty server value is authoritative; do not resurrect cleared prompts. */
       if (s.customPrompt !== undefined) agentCustom = srvCustom;
       if (s.character !== undefined) agentChar = srvChar;
       agentMemory = s.memory !== false;
-      agentPrompt = s.systemPrompt !== false;
+      agentCharacterOn = s.systemPrompt !== false;
       agentRoot = rootAvailable && s.root === true;
       try {
         localStorage.setItem(K_CUSTOM, agentCustom);
         localStorage.setItem(K_CHAR, agentChar);
       } catch (e) {}
       setFlag(K_MEM, agentMemory);
-      setFlag(K_PROMPT, agentPrompt);
+      setFlag(K_CHAR_ON, agentCharacterOn);
       setFlag(K_ROOT, agentRoot);
       paintToggles();
       /* Never write stale browser prompts back over cleared server values. */
@@ -403,7 +409,7 @@
     paintToggles();
   }).observe(document.body, { attributes: true, attributeFilter: ['data-sending'] });
 
-  /* Execution settings: custom, character, memory, system and root. */
+  /* Execution settings: custom, character, memory, Pi and root. */
   let modesBound = false;
 
   function bindModeHandlers() {
@@ -436,9 +442,8 @@
         if (held && event.detail !== 0) { held = false; return; }
         if (saving) return;
         const custom = mode === 'custom';
-        if (!(custom ? agentCustom : agentChar).trim()) { toast('No text yet. Hold the button or press F2 to edit.'); return; }
         saving = true;
-        try { await saveSettingsNow(undefined, custom ? { customOn: !agentCustomOn } : { systemPrompt: !agentPrompt }); }
+        try { await saveSettingsNow(undefined, custom ? { customOn: !agentCustomOn } : { systemPrompt: !agentCharacterOn }); }
         finally { saving = false; }
       };
     }
@@ -516,12 +521,15 @@
       } catch (e) { settingsError(e.message || 'Could not restore history'); }
     };
 
-    if (tgPrompt) tgPrompt.onclick = () => {
-      agentPrompt = !agentPrompt;
-      setFlag(K_PROMPT, agentPrompt);
-      saveSettingsNow(undefined, { systemPrompt: agentPrompt });
-      paintToggles();
-    };
+    if (tgPi) {
+      let saving = false;
+      tgPi.onclick = async () => {
+        if (saving) return;
+        saving = true;
+        try { await saveSettingsNow(undefined, { piOn: !agentPiOn }); }
+        finally { saving = false; }
+      };
+    }
   }
 
   function showModes() {
@@ -1701,7 +1709,7 @@ function makeResizable(el, minW, minH, onDone, anchorBottomLeft = false) {
 
   /* Double-tap message deletion supports undo. */
   // All deletion/undo gestures are owned by the dedicated module.
-  if (chatMsgs) window.__chatMessageActions = window.PiWebMessageActions.create({
+  if (chatMsgs && !projectWindow) window.__chatMessageActions = window.PiWebMessageActions.create({
     feed: chatMsgs,
     busy: () => document.body.dataset.sending === '1'
   });
@@ -2110,7 +2118,7 @@ function makeResizable(el, minW, minH, onDone, anchorBottomLeft = false) {
       loadChat();
     };
     apply(active);
-    recoveredStream = new EventSource('/api/chat/live');
+    recoveredStream = new EventSource(windowPath('/api/chat/live'));
     recoveredStream.onmessage = ev => {
       try { apply(JSON.parse(ev.data)); } catch (e) { console.error('Chat recovery failed', e); }
     };

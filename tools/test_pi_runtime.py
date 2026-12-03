@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = Path(__file__).resolve().parents[1] / 'rootfs'
 TG = ROOT / 'srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent'
 PANEL = ROOT / 'srv/pi-workspaces/browser/rootfs/opt/pi-web/server'
+SHARED = ROOT / 'usr/local/lib/pi-tools'
 MODEL = 'fixture/test'
 PROMPT = 'Fixture instructions.'
 ANSWER = 'Fixture response.'
@@ -68,7 +69,9 @@ def checks(pi, tmp):
             calls.append(json.loads(self.rfile.readline()))
             self.wfile.write(b'{"content":[{"type":"text","text":"Fixture page."}]}')
 
-    policy = json.loads((TG / 'tool-policy.json').read_bytes())
+    policy = json.loads((SHARED / 'policy.json').read_bytes())
+    extension = tmp / 'agent_tools.ts'
+    extension.write_text((TG / extension.name).read_text().replace('/usr/local/lib/pi-tools/', str(SHARED) + '/'))
     collect = runpy.run_path(str(TG / 'turn_wait.py'))['collect_pi']
     broker_path = str(tmp / 'broker.sock')
     with serving(ThreadingHTTPServer(('127.0.0.1', 0), Provider)) as server, serving(socketserver.UnixStreamServer(broker_path, Broker)):
@@ -78,17 +81,23 @@ def checks(pi, tmp):
         (agent / 'models.json').write_text(json.dumps({'providers': {'fixture': {'baseUrl': endpoint + '/v1', 'apiKey': 'fixture', 'api': 'openai-completions', 'models': [{'id': 'test', 'name': 'Fixture', 'input': ['text', 'image'], 'contextWindow': 64000, 'maxTokens': 512}]}}}))
         env = {'PATH': os.environ['PATH'], 'HOME': str(tmp), 'PI_CODING_AGENT_DIR': str(agent), 'PI_OFFLINE': '1', 'NO_COLOR': '1'}
         base = [str(pi), '--print', '--mode', 'json', '--model', MODEL, '--thinking', 'off', '--no-extensions', '--no-skills', '--no-context-files', '--no-prompt-templates']
-        scopes = ('telegram_message', 'telegram_group')
-        for role in [k for k in policy if k not in ('common', *scopes)] + ['project', 'message', 'group', 'disabled']:
-            seen.clear(); actual = 'public_research' if role == 'project' else 'guest' if role in ('disabled', 'message', 'group') else role
-            expected = set(policy['common'] + policy[actual]) if role != 'disabled' else set()
-            if role == 'project': expected.add('curvelab_command')
-            if role in ('message', 'group'): expected.update(policy['telegram_message'])
-            if role == 'group': expected.update(policy['telegram_group'])
-            requested = ('web_read', {'url': 'https://fixture.invalid/'}) if role == 'guest' else None
-            args = base + ['--no-session', '--no-mcp', '--no-approve', '--extension', str(TG / 'agent_tools.ts'), '--system-prompt', 'Base.', '--tools', ','.join(sorted(expected))]
-            if actual != 'owner': args += ['--no-builtin-tools']
-            tg_env = {**env, 'NIKITA_ROLE': actual, 'NIKITA_TOOLS_ENABLED': '0' if role == 'disabled' else '1', 'NIKITA_CURVELAB_PROJECT': '1' if role == 'project' else '0', 'NIKITA_CAN_REACT': '1' if role in ('message', 'group') else '0', 'NIKITA_GROUP_IDEAS': 'edit' if role == 'group' else '', 'NIKITA_TOKEN': 'fixture', 'NIKITA_SOCKET': broker_path, 'NIKITA_SYSTEM_FILE': str(tmp / 'prompt')}
+        public = ('public_browser', 'turn_artifact')
+        common = (*public, 'telegram_common')
+        scenarios = {
+            'guest': common, 'owner': (*common, 'telegram_operator', 'telegram_access_admin'),
+            'message': (*common, 'telegram_message'), 'group': (*common, 'telegram_message', 'telegram_pin'),
+            'disabled': (), 'self_dev': ('nikita_workshop',),
+            'curvelab_web': (*public, 'curvelab_editor'),
+            'curvelab_telegram': (*common, 'curvelab_editor'),
+        }
+        for role, grants in scenarios.items():
+            seen.clear()
+            actual = {'disabled':'guest', 'message':'guest', 'group':'guest', 'curvelab_telegram':'public_research'}.get(role, role)
+            expected = {name for grant in grants for name in policy[grant]}
+            requested = ('browser', {'operation': 'read', 'url': 'https://fixture.invalid/'}) if role == 'guest' else None
+            args = base + ['--no-session', '--no-mcp', '--no-approve', '--no-builtin-tools', '--extension', str(extension), '--system-prompt', 'Base.']
+            if not expected: args += ['--no-tools']
+            tg_env = {**env, 'PI_SCOPED_TOOLS': json.dumps(sorted(expected)), 'NIKITA_ROLE': actual, 'NIKITA_TOOLS_ENABLED': '0' if role == 'disabled' else '1', 'NIKITA_GROUP_IDEAS': 'edit' if role == 'group' else '', 'NIKITA_TOKEN': 'fixture', 'NIKITA_SOCKET': broker_path, 'NIKITA_SYSTEM_FILE': str(tmp / 'prompt')}
 
             async def turn():
                 pipe = asyncio.subprocess.PIPE
@@ -105,9 +114,9 @@ def checks(pi, tmp):
                 assert calls == [{'token': 'fixture', 'action': requested[0], 'params': requested[1]}]
                 assert 'Fixture page.' in json.dumps(seen[1]['messages'])
 
-        requested = ('capture_workspace', {'target': 'chat'}); seen.clear()
-        args = base + ['--approve', '--session-id', '01234567-0000-4000-a000-000000000001', '--session-dir', str(tmp / 'sessions'), '--extension', str(PANEL / 'pi-vision.ts'), '--extension', str(PANEL / 'pi-context-extension.ts'), '--system-prompt', PROMPT, 'Test.']
-        result = subprocess.run(['bash', '-c', 'exec 3>context.jsonl; exec "$@"', 'fixture', *args], env={**env, 'PI_WEB_CONTEXT_FD': '3', 'PI_WEB_VISION_ENDPOINT': endpoint + '/api/vision/capture', 'PI_WEB_VISION_TOKEN': 'fixture-vision'}, cwd=tmp, check=True, capture_output=True, timeout=30)
+        requested = ('browser', {'operation': 'screenshot', 'target': 'chat'}); seen.clear()
+        args = base + ['--approve', '--no-builtin-tools', '--session-id', '01234567-0000-4000-a000-000000000001', '--session-dir', str(tmp / 'sessions'), '--extension', str(SHARED / 'host.ts'), '--extension', str(PANEL / 'pi-context-extension.ts'), '--system-prompt', PROMPT, 'Test.']
+        result = subprocess.run(['bash', '-c', 'exec 3>context.jsonl; exec "$@"', 'fixture', *args], env={**env, 'PI_SCOPED_TOOLS': json.dumps(['browser','deliver_file']), 'PI_WEB_CONTEXT_FD': '3', 'PI_WEB_VISION_ENDPOINT': endpoint + '/api/vision/capture', 'PI_WEB_VISION_TOKEN': 'fixture-vision'}, cwd=tmp, check=True, capture_output=True, timeout=30)
         events = list(map(json.loads, result.stdout.splitlines()))
         assert captures == [{'target': 'chat'}]
         assert any(e['type'] == 'message_update' and e.get('assistantMessageEvent', {}).get('delta') == ANSWER for e in events)

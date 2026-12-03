@@ -96,6 +96,7 @@ server {
     location = /lc/style.css { alias /opt/nikita-reader-ui/lightcone.css; }
     location /lc/ { return 404; }
     location = /install { return 302 https://dimko33-lang.github.io/pi-web/install.sh; }
+    location = /install-singularity { return 302 https://dimko33.xyz/install-singularity$is_args$args; }
 
     location = / {
         # Old author bookmarks stay on this origin, behind the Debri gate.

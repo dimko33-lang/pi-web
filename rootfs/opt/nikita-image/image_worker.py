@@ -1,6 +1,7 @@
 """Isolated ChatGPT/Codex image client. No shell, Telegram, arbitrary URLs or API keys."""
 import asyncio
 import base64
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import hashlib
 import io
@@ -25,6 +26,7 @@ AUTH = STATE / 'auth.json'
 SOCKET = Path('/run/nikita-image/worker.sock')
 IMAGE_URL = 'https://chatgpt.com/backend-api/codex/images/generations'
 EDIT_URL = 'https://chatgpt.com/backend-api/codex/images/edits'
+USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage'
 INPUT_LIMIT = 5_000_000
 REQUEST_LIMIT = 7_000_000
 TOKEN_URL = 'https://auth.openai.com/oauth/token'
@@ -57,6 +59,42 @@ def input_image(encoded):
                 return ImageOps.exif_transpose(source).convert('RGB')
     except Exception as exc:
         raise ImageError('Source must be a readable static JPEG, PNG or WebP, up to 5 MB and 20 million pixels') from exc
+
+
+def quota_policy(data):
+    if not isinstance(data, dict):
+        return data, None, False
+    data = dict(data)
+    policy = data.pop('quota', {})
+    threshold = policy.get('threshold_percent') if isinstance(policy, dict) else None
+    if (not isinstance(policy, dict) or set(policy) - {'threshold_percent', 'confirmed'}
+            or (threshold is not None and (type(threshold) is not int or not 0 <= threshold <= 100))
+            or type(policy.get('confirmed', False)) is not bool):
+        raise ImageError('Invalid quota policy')
+    return data, threshold, policy.get('confirmed', False)
+
+
+def usage_snapshot(data):
+    result = {'available': False, 'scope': 'shared_codex', 'windows': []}
+    quota = data.get('rate_limit') if isinstance(data, dict) else None
+    if not isinstance(quota, dict):
+        return result
+    windows = []
+    for name in ('primary_window', 'secondary_window'):
+        row = quota.get(name)
+        if row is None:
+            continue
+        used = row.get('used_percent') if isinstance(row, dict) else None
+        if type(used) is not int or not 0 <= used <= 100:
+            return result
+        reset = row.get('reset_at')
+        if reset is not None and (type(reset) is not int or not time.time() < reset <= 253402300799):
+            return result
+        seconds = row.get('limit_window_seconds')
+        windows.append({'window': name, 'remaining_percent': 100 - used,
+            'window_seconds': seconds if type(seconds) is int and seconds > 0 else None, 'resets_at': reset})
+    result.update(windows=windows, available=bool(windows))
+    return result
 
 
 def validate_request(data):
@@ -176,13 +214,39 @@ class Generator:
             log.info('ChatGPT credentials renewed')
         return access, tokens.get('account_id')
 
-    async def process_request(self, request):
+    async def read_usage(self, session, headers):
+        try:
+            async with session.get(USAGE_URL, headers=headers, allow_redirects=False,
+                                   timeout=aiohttp.ClientTimeout(total=6)) as response:
+                if response.status == 200:
+                    body = bytearray()
+                    async for chunk in response.content.iter_chunked(8192):
+                        body.extend(chunk)
+                        if len(body) > 65536:
+                            break
+                    else:
+                        snapshot = usage_snapshot(json.loads(body))
+                        if snapshot['available']:
+                            return snapshot
+        except (aiohttp.ClientError, TimeoutError, ValueError, RecursionError):
+            pass
+        return usage_snapshot(None)
+
+    async def usage(self):
+        try:
+            async with self.session() as (session, headers):
+                return await self.read_usage(session, headers)
+        except (ImageError, OSError, aiohttp.ClientError, ValueError, KeyError, TimeoutError):
+            return usage_snapshot(None)
+
+    async def process_request(self, request, threshold=None, confirmed=False):
         image = input_image(request['image_base64'])
         if request['operation'] == 'edit':
             image.thumbnail((4096, 4096))
             output = io.BytesIO()
             image.save(output, format='JPEG', quality=97)
-            return await self.generate(request['prompt'], base64.b64encode(output.getvalue()).decode())
+            return await self.generate(request['prompt'], base64.b64encode(output.getvalue()).decode(),
+                                       threshold=threshold, confirmed=confirmed)
         # Deterministic color correction: no provider, no credentials, no geometry edits.
         image = ImageEnhance.Color(image).enhance(request.get('saturation', 1))
         image = ImageEnhance.Contrast(image).enhance(request.get('contrast', 1))
@@ -199,7 +263,8 @@ class Generator:
         image.save(output, format='PNG')
         return photo_result({'data': [{'b64_json': base64.b64encode(output.getvalue()).decode()}]})
 
-    async def generate(self, prompt, image_base64=None):
+    @asynccontextmanager
+    async def session(self):
         try:
             await asyncio.wait_for(self.lock.acquire(), 30)
         except TimeoutError as exc:
@@ -216,19 +281,28 @@ class Generator:
                 finally:
                     self.refresh_task = None
                 headers = {'Authorization': 'Bearer ' + access, 'Content-Type': 'application/json',
-                           'originator': 'codex_cli_rs', 'User-Agent': 'nikita-image/1.0',
-                           'x-codex-image-turn-id': str(uuid.uuid4())}
+                           'originator': 'codex_cli_rs', 'User-Agent': 'nikita-image/1.0'}
                 if account:
                     headers['ChatGPT-Account-Id'] = account
-                payload = {'model': 'gpt-image-2', 'prompt': prompt,
-                           'background': 'opaque', 'quality': 'auto', 'size': 'auto'}
-                if image_base64 is not None:
-                    payload['images'] = [{'image_url': 'data:image/jpeg;base64,' + image_base64}]
-                data = await self.read_json(session, EDIT_URL if image_base64 is not None else IMAGE_URL,
-                                            payload, headers, 180)
-                return photo_result(data)
+                yield session, headers
         finally:
             self.lock.release()
+
+    async def generate(self, prompt, image_base64=None, *, threshold=None, confirmed=False):
+        async with self.session() as (session, headers):
+            # Same account, same lock, immediately before the only paid operation.
+            usage = await self.read_usage(session, headers)
+            if threshold is not None and not confirmed and (
+                    not usage['available'] or any(w['remaining_percent'] <= threshold for w in usage['windows'])):
+                return {'ok': False, 'confirmation_required': True, 'usage': usage}
+            headers['x-codex-image-turn-id'] = str(uuid.uuid4())
+            payload = {'model': 'gpt-image-2', 'prompt': prompt,
+                       'background': 'opaque', 'quality': 'auto', 'size': 'auto'}
+            if image_base64 is not None:
+                payload['images'] = [{'image_url': 'data:image/jpeg;base64,' + image_base64}]
+            data = await self.read_json(session, EDIT_URL if image_base64 is not None else IMAGE_URL,
+                                        payload, headers, 180)
+            return photo_result(data)
 
 
 GENERATOR = Generator()
@@ -246,20 +320,30 @@ async def handle(reader, writer):
         line = await asyncio.wait_for(reader.readline(), 5)
         if len(line) > REQUEST_LIMIT:
             raise ImageError('Image request is too large')
-        request = validate_request(json.loads(line))
-        signature = request if isinstance(request, str) else json.dumps(request, sort_keys=True)
-        log.info('Image job started id=%s operation=%s description_sha256=%s', job,
-                 request.get('operation') if isinstance(request, dict) else 'generate',
-                 hashlib.sha256(signature.encode()).hexdigest())
-        task = asyncio.create_task(GENERATOR.process_request(request) if isinstance(request, dict)
-                                   else GENERATOR.generate(request))
+        data, threshold, confirmed = quota_policy(json.loads(line))
+        status_only = data == {'operation': 'usage'}
+        if status_only:
+            task = asyncio.create_task(GENERATOR.usage())
+        else:
+            request = validate_request(data)
+            signature = request if isinstance(request, str) else json.dumps(request, sort_keys=True)
+            log.info('Image job started id=%s operation=%s description_sha256=%s', job,
+                     request.get('operation') if isinstance(request, dict) else 'generate',
+                     hashlib.sha256(signature.encode()).hexdigest())
+            task = asyncio.create_task(GENERATOR.process_request(request, threshold, confirmed) if isinstance(request, dict)
+                                       else GENERATOR.generate(request, threshold=threshold, confirmed=confirmed))
         disconnected = asyncio.create_task(reader.read(1))
         done, _ = await asyncio.wait((task, disconnected), return_when=asyncio.FIRST_COMPLETED)
         if disconnected in done:
             raise asyncio.CancelledError()
         result = await task
-        log.info('Image job completed id=%s width=%s height=%s sha256=%s seconds=%.2f',
-                 job, result['width'], result['height'], result['sha256'], time.monotonic() - started)
+        if status_only:
+            result = {'ok': True, 'usage': result}
+        elif result.get('confirmation_required'):
+            log.info('Image job paused id=%s reason=quota_confirmation', job)
+        else:
+            log.info('Image job completed id=%s width=%s height=%s sha256=%s seconds=%.2f',
+                     job, result['width'], result['height'], result['sha256'], time.monotonic() - started)
     except asyncio.CancelledError:
         log.info('Image job cancelled id=%s', job)
         writer.close()

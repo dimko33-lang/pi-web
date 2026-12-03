@@ -23,13 +23,16 @@ def main():
         base=Path(tmp)/'volume';routes=Path(tmp)/'routes';work=base/'work';work.mkdir(parents=True);routes.mkdir();(routes/'upstream.conf').write_text('return 404;\n');calls=[]
         def fake(args,check=True):
             calls.append(list(args))
-            if args[0]=='/usr/bin/cp':shutil.copytree(work,Path(args[-1]),dirs_exist_ok=True)
+            if args[0]=='/usr/bin/rsync':
+                assert {'--safe-links','--exclude=/.git','--exclude=/data','--exclude=.env*','--exclude=*.session*'} <= set(args)
+                shutil.copytree(work,Path(args[-1]),dirs_exist_ok=True)
             elif args[0]==g['D'] and 'run' in args:
-                assert '--cap-drop' in args and '1000:1000' in args and '--read-only' in args
+                assert ('--cap-drop=ALL' in args or '--cap-drop' in args and 'ALL' in args)
+                assert ('1000:1000' in args or '--user=1000:1000' in args) and '--read-only' in args
                 assert not any('docker.sock' in str(x) for x in args)
                 if '--env-file' in args:assert args[args.index('--env-file')+1]=='/etc/curvelab-editor.env'
         health_calls=[]
-        def healthy(slot,status):health_calls.append((slot,status))
+        def healthy(slot,status,**options):health_calls.append((slot,status,options))
         with patch.dict(g,{'BASE':base,'WORK':work,'ROUTES':routes,'call':fake,'health':healthy}),patch('os.path.ismount',return_value=True),patch('os.chown'):
             try:fn('publish')
             except ValueError:pass
@@ -39,7 +42,7 @@ def main():
             first=fn('publish')['live'];assert (base/('release-'+first)/'marker').read_text()=='first';(work/'marker').write_text('next');second=fn('publish')['live'];assert second!=first and (base/('release-'+second)/'marker').read_text()=='next'
             assert fn('rollback')['live']==first and fn('withdraw')['withdrawn'];assert fn('rollback')['live']==first
             before=(routes/'upstream.conf').read_bytes()
-            with patch.dict(g,{'health':lambda *args:(_ for _ in ()).throw(ValueError('fixture unhealthy'))}):
+            with patch.dict(g,{'health':lambda *args,**kwargs:(_ for _ in ()).throw(ValueError('fixture unhealthy'))}):
                 try:fn('publish')
                 except ValueError:pass
                 else:raise AssertionError('Published unhealthy candidate')

@@ -30,6 +30,8 @@
     "nikita-home-save.socket": "enabled",
     "nikita-home-save@.service": "static",
     "nikita-image.service": "enabled",
+    "nikita-notes.socket": "enabled",
+    "nikita-notes@.service": "static",
     "nikita-reader-door.service": "static",
     "nikita-reader-door.socket": "enabled",
     "nikita-restart.service": "static",
@@ -51,6 +53,7 @@
     "pi-web-heygen-@@INSTANCE@@.socket": "enabled",
     "pi-web-heygen-@@INSTANCE@@@.service": "static",
     "srv-nikita\\x2dprojects-curvelab.mount": "enabled",
+    "srv-nikita\\x2dprojects-nikita.mount": "enabled",
     "tg-agent.service": "enabled",
     "var-lib-nikita\\x2dscience-work.mount": "static"
   },

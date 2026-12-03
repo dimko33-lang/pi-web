@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { rootAvailable, rootEnabled, currentRootMode, setRootMode } from './execution.ts';
+import { rootAvailable, currentRootMode, setRootMode } from './execution.ts';
 import { createConnection as accountSocket } from 'node:net';
 import { createChatLive } from './chat-live.ts';
 import { createStreamDelivery } from './stream-delivery.ts';
@@ -12,7 +12,6 @@ import { createReasoningAccumulator } from './reasoning-accumulator.ts';
 import cookieParser from 'cookie-parser';
 import fs from 'node:fs';
 import path from 'node:path';
-import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   checkRateLimit, screenEpoch, markScreenSession,
@@ -20,18 +19,20 @@ import {
   createSession,
   destroySession,
   isAuthenticated,
+  hasOwnerSession,
   requireAuth
 } from './auth.ts';
 import { omitSessionMessage, restoreSessionMessage } from './message-deletion.ts';
 import { createTranscriptDeletion, isServerNotice } from './transcript-deletion.ts';
 import { createSourceArchive } from './source-archive.ts';
 import { createFilesRouter } from './files.ts';
-import { askAgent, isBusy, clearBusy, resetSession, useSession, currentSession, sessionsDir, modelId, piContextConfig } from './agent.ts';
+import { askAgent, isBusy, clearBusy, resetSession, useSession, currentSession, sessionsDir, webBasePrompt, piContextConfig } from './agent.ts';
 import { sessionFile, sessionFiles, readSession, sumFiles, usageForSession, costAsSonnet, listChats, readSessionMessages } from './usage.ts';
-import { MODELS, DEFAULT_MODEL, loadSaved, setModel, availableModels, terminalCatalog, verifyTerminalModel } from './models.ts';
+import { MODELS, DEFAULT_MODEL, loadSaved, getModel as legacyWebModel, availableModels, terminalCatalog, verifyTerminalModel } from './models.ts';
 import { piContextStatus } from './pi-context.ts';
 import { ChatThinking, chatThinking } from './chat-thinking.ts';
-import { createConversationProfiles } from './conversation-profiles.ts';
+import { createConversationProfiles, ProfileConflict } from './conversation-profiles.ts';
+import { createCurveWindow } from './curve-window.ts';
 import { createOwnerRequestInspection } from './owner-request-inspection.ts';
 import { createOpenAIAccountRouter } from './openai-account.ts';
 import { getSession, setSession, getMessages, pushMessage, pushNote, updateLastAgent, clearMessages, fillMessages, restoreMessage, deleteMessage, deleteMessageByMatch, deleteMessageByAt, wipeAllMessages } from './history.ts';
@@ -59,6 +60,10 @@ app.use((req, res, next) => {
   }
   next();
 });
+
+// This delegate route never falls through to the owner's endpoints.
+let curveWindow: ReturnType<typeof createCurveWindow> | undefined;
+app.use('/curvelab', (req,res,next) => curveWindow ? curveWindow.router(req,res,next) : res.sendStatus(404));
 
 // The private access link establishes a browser session and removes the key
 // from the address bar before loading assets or exposing any project API.
@@ -160,7 +165,11 @@ app.post('/api/chat', async (req, res) => {
   }
   const isOwner = true;
   /* A stale browser must not unknowingly submit a task with different privileges. */
-  if (req.body?.root !== undefined && req.body.root !== currentRootMode()) {
+  let profile: ReturnType<typeof webProfiles.readWeb>['settings'];
+  try { profile = webProfiles.readWeb().settings; }
+  catch { return res.status(503).json({ error: 'Web profile unavailable' }); }
+  const root = hasOwnerSession(req) && profile.root === true;
+  if ((root || req.body?.root !== undefined) && req.body?.root !== root) {
     return res.status(409).json({ error: 'Execution privileges changed. Refresh root status before sending.' });
   }
 
@@ -251,16 +260,12 @@ app.post('/api/chat', async (req, res) => {
     };
 
     let responseMeta: any;
-    /* Shared Memory is authoritative; old tabs cannot re-enable it per message. */
-    const memorySetting = readSettings()?.memory;
     const opts = {
       onMetadata: meta => { responseMeta = meta; },
       /* Revocable permission for this turn; no image is attached automatically. */
       vision: visionTurn,
-      memory: memorySetting === undefined ? req.body?.memory !== false : memorySetting !== false,
-      /* Prompt and character settings are read from server storage by agent.ts. */
-      /* Privileges come from server policy and saved state, never the message body. */
-      root: currentRootMode(),
+      notes: privatePanel && hasOwnerSession(req),
+      profile, root,
       onTools
     };
     const reply = await askAgent(message, onProgress, onStage, opts);
@@ -488,15 +493,16 @@ app.get('/api/chat/models', requireAuth, async (req, res) => {
 });
 
 app.get('/api/chat/thinking', requireAuth, async (_req, res) => {
-  try { res.json(await chatThinking.get(modelId(), piContextConfig())); }
+  try { res.set('Cache-Control', 'no-store').json(await webThinking(webProfiles.readWeb().settings)); }
   catch (e) { res.status(503).json({ error: (e as Error).message }); }
 });
 app.post('/api/chat/thinking', requireAuth, async (req, res) => {
   if (!isAuthenticated(req)) return res.status(401).json({ error: 'Authentication required' });
-  const model = modelId();
-  if (req.body?.model !== model) return res.status(409).json({ error: 'Model changed' });
-  try { res.json(await chatThinking.set(model, req.body?.level, piContextConfig())); }
-  catch (e) { res.status(400).json({ error: (e as Error).message }); }
+  const current = webProfiles.readWeb();
+  if (req.body?.model !== current.settings.model) return res.status(409).json({ error: 'Model changed' });
+  if (typeof req.body?.level !== 'string' || !req.body.level) return res.status(400).json({ error: 'Invalid thinking level' });
+  try { res.json(await webThinking(await webProfiles.saveWeb(current.data.revision, { thinking: req.body?.level }))); }
+  catch (e) { res.status(e instanceof ProfileConflict ? 409 : 400).json({ error: (e as Error).message }); }
 });
 
 /* A model change affects the next request, not the already-running Pi process.
@@ -505,12 +511,12 @@ app.post('/api/chat/model', async (req, res) => {
   const id = String(req.body?.model || '');
   try {
     if (!isAuthenticated(req)) return res.status(401).json({ error: 'Access key required' });
-    await verifyTerminalModel(id,false);
-    const cur = setModel(id);
+    const start = webProfiles.readWeb();
+    const cur = (await saveWebSettings(start.data.revision, { model: id })).model;
     /* Model changes preserve the native session and its conversation context. */
     res.json({ ok: true, current: cur, session: currentSession() });
   } catch (e) {
-    res.status(400).json({ error: (e as Error).message });
+    res.status(e instanceof ProfileConflict ? 409 : 400).json({ error: (e as Error).message });
   }
 });
 
@@ -549,55 +555,55 @@ function readSettings(file = SETTINGS_FILE): any | null {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
 }
 
-function writeSettings(body: any) {
-  const cur = readSettings() || { ...SETTINGS_DEF };
-  const str = (v: any, n: number) => {
-    const text = String(v ?? '');
-    if (text.length > n) throw new RangeError('Character setting exceeds ' + n + ' UTF-16 units');
-    return text;
-  };
-  const next = {
-    /* Preserve omitted fields so toggle updates cannot erase shared prompts.
-       agent.ts reads the persisted instructions for each turn. */
-    customOn: body?.customOn === undefined ? cur.customOn !== false : body.customOn === true,
-    customPrompt: body?.customPrompt === undefined ? str(cur.customPrompt, 20000) : str(body.customPrompt, 20000),
-    character: body?.character === undefined ? str(cur.character, 8000) : str(body.character, 8000),
-    tailPiwep: body?.tailPiwep === undefined ? str(cur.tailPiwep, 4000) : str(body.tailPiwep, 4000),
-    tailPiwepOn: body?.tailPiwepOn === undefined ? cur.tailPiwepOn !== false : body.tailPiwepOn !== false,
-    tailDebriOn: body?.tailDebriOn === undefined ? cur.tailDebriOn !== false : body.tailDebriOn !== false,
-    tailLightconeOn: body?.tailLightconeOn === undefined ? cur.tailLightconeOn !== false : body.tailLightconeOn !== false,
-    tailDirectOn: body?.tailDirectOn === undefined ? cur.tailDirectOn !== false : body.tailDirectOn !== false,
-    tailDebri: body?.tailDebri === undefined ? str(cur.tailDebri, 4000) : str(body.tailDebri, 4000),
-    tailLightcone: body?.tailLightcone === undefined ? str(cur.tailLightcone, 4000) : str(body.tailLightcone, 4000),
-    tailDirect: body?.tailDirect === undefined ? str(cur.tailDirect, 4000) : str(body.tailDirect, 4000),
-    memory: body?.memory === undefined ? cur.memory !== false : body.memory !== false,
-    /* Preserve omitted permissions so a Memory click cannot silently re-enable a chat. */
-    lightconeReplies: body?.lightconeReplies === undefined
-      ? cur.lightconeReplies !== false : body.lightconeReplies !== false,
-    debriReplies: body?.debriReplies === undefined
-      ? cur.debriReplies !== false : body.debriReplies !== false,
-    systemPrompt: body?.systemPrompt === undefined ? cur.systemPrompt !== false : body.systemPrompt !== false,
-    root: body?.root === undefined ? currentRootMode() : setRootMode(body.root),
-    memoryLimit: (body?.memoryLimit === undefined ? Number(cur.memoryLimit) || 200 : Number(body.memoryLimit))
-      === 100 ? 100 : 200,
-    memoryEpoch: cur.memoryEpoch || 'initial',
-    memoryResetAt: Number(cur.memoryResetAt) || 0,
-    at: Date.now()
-  };
-  if (next.memory !== (cur.memory !== false)) {
-    next.memoryEpoch = crypto.randomUUID();
-    next.memoryResetAt = Date.now();
+const webCompatKeys = ['tailPiwep','tailDebri','tailLightcone','tailDirect','tailPiwepOn','tailDebriOn',
+  'tailLightconeOn','tailDirectOn','lightconeReplies','debriReplies'];
+function webCompatibility(source: object) {
+  return Object.fromEntries(Object.entries(source).filter(([key, value]) => webCompatKeys.includes(key)
+    && (typeof SETTINGS_DEF[key] === 'boolean' ? typeof value === 'boolean' : typeof value === 'string' && value.length <= 4000)));
+}
+const webProfiles = createConversationProfiles({
+  title: 'Web', directory: DATA_DIR, file: SETTINGS_FILE, legacyWeb: true, bound: false,
+  webRoot: { available: privatePanel && rootAvailable, read: () => privatePanel && currentRootMode() }, webCompatibility,
+  catalog: [{ id: 'web', label: 'Web', chatId: null, kind: 'web', tailKey: '' }],
+  basePrompt: webBasePrompt,
+  models: () => availableModels(null).map(m => m.id),
+  thinking: model => chatThinking.get(model, piContextConfig()),
+  defaults: () => {
+    const legacy = { ...SETTINGS_DEF, ...(readSettings() || {}) };
+    const naked = process.env.PI_WEB_NAKED === '1';
+    return { model: legacyWebModel(), thinking: '', systemPrompt: !naked && legacy.systemPrompt !== false,
+      character: legacy.character, customPrompt: legacy.customPrompt, customOn: !naked && legacy.customOn !== false,
+      memory: legacy.memory !== false, memoryLimit: legacy.memoryLimit, backgroundLimit: 0,
+      memoryEpoch: legacy.memoryEpoch || 'initial', memoryResetAt: legacy.memoryResetAt || 0,
+      tail: '', tailOn: false, replyMode: 'all' };
+  },
+});
+function modelId() { return webProfiles.readWeb().settings.model; }
+async function webThinking(settings: { model: string; thinking: string }) {
+  const meta = await chatThinking.get(settings.model, piContextConfig());
+  return { ...meta, level: meta.levels.includes(settings.thinking) ? settings.thinking : meta.level };
+}
+async function saveWebSettings(revision: number, patch: unknown, history?: 'reset' | 'restore', compatibility?: Record<string, unknown>) {
+  const { settings } = webProfiles.readWeb();
+  if (patch && typeof patch === 'object' && 'model' in patch && typeof patch.model === 'string' && patch.model !== settings.model) {
+    await verifyTerminalModel(patch.model, false);
   }
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  /* Browser-only settings: publish one complete snapshot. */
-  const temporary = SETTINGS_FILE + '.' + crypto.randomUUID() + '.tmp';
-  try {
-    fs.writeFileSync(temporary, JSON.stringify(next, null, 2), { mode: 0o600 });
-    fs.renameSync(temporary, SETTINGS_FILE);
-  } finally {
-    try { fs.unlinkSync(temporary); } catch { /* Rename already removed it. */ }
+  if (isBusy() && (history || (patch && typeof patch === 'object' && 'memory' in patch && patch.memory !== settings.memory))) {
+    throw new ProfileConflict('Wait for the active task before changing execution or memory settings');
   }
-  return next;
+  return webProfiles.saveWeb(revision, patch, history, compatibility, () => {
+    if (history && isBusy()) throw new ProfileConflict('Wait for the active task');
+  });
+}
+function saveWebRoot(req, value: unknown) {
+  if (!privatePanel || !hasOwnerSession(req) || !rootAvailable) throw Error('Root is unavailable in this profile');
+  if (typeof value !== 'boolean') throw Error('Invalid Root setting');
+  if (isBusy()) throw new ProfileConflict('Wait for the active task before changing Root');
+  setRootMode(value);
+}
+function browserSettings() {
+  const { data, settings } = webProfiles.readWeb();
+  return { ...SETTINGS_DEF, ...data.compatibility, ...settings };
 }
 
 // Only presentation files from the original Salon. Never serve its document root as static content.
@@ -631,8 +637,36 @@ for (const account of tgAccounts) {
  const catalog=account===originalAccount ? JSON.parse(process.env.PI_WEB_CONVERSATION_PROFILES || '[]')
    : account.catalog?.map(e=>({...e,chatId:account.initial[e.id]??null,chatIds:undefined}));
  if(!Array.isArray(catalog)) throw Error('Missing Telegram profile catalog: '+account.key);
+ // The private grant is created by the owner after confirming Telegram numeric IDs.
+ let room: Parameters<typeof createConversationProfiles>[0]['room'];
+ const curvePeer = catalog.find(e=>e.id==='curvelab')?.chatId;
+ if (privatePanel && account===originalAccount && Number.isSafeInteger(curvePeer) && curvePeer<0) {
+  const file='/etc/pi-web-instance/room-grants.json';
+  function users(): number[] {
+   try {
+    const st=fs.lstatSync(file);
+    if (st.isFile() && st.uid===0 && !(st.mode&0o022) && st.size<=4096) {
+     const grant=JSON.parse(fs.readFileSync(file,'utf8'));
+     if (grant.curvelab_chat===curvePeer && Array.isArray(grant.curvelab_users) && grant.curvelab_users.length<=8
+         && grant.curvelab_users.every(id=>Number.isSafeInteger(id) && id>0)) return grant.curvelab_users;
+    }
+   } catch { /* Missing/unverified grants deny access. */ }
+   return [];
+  }
+  if (users().length) {
+   if (privatePanel) curveWindow = createCurveWindow(PUBLIC, path.join(DATA_DIR,'curvelab-window'), users);
+   room={socket:path.join(account.inspection,'curvelab-profiles.sock'),peer:curvePeer,users,link:curveWindow?.approve};
+  }
+ }
  app.use(account===originalAccount?[prefix+'/profiles','/api/conversation-profiles']:prefix+'/profiles', requireAuth, createConversationProfiles({
-  directory: TG_DATA_DIR, catalog, bound:account!==originalAccount,
+  directory: TG_DATA_DIR, catalog, bound:account!==originalAccount, room,
+  // Both account views expose the same owner Web profile, not account-scoped settings.
+  web: {
+    describe: () => { const { data, entry, ...view } = webProfiles.readWeb(); return view; },
+    thinking: model => webProfiles.webThinking(model),
+    save: (revision, patch) => saveWebSettings(revision, patch),
+    setRoot: saveWebRoot,
+  },
   title:account===originalAccount?(process.env.PI_WEB_CONVERSATION_TITLE || 'Conversations'):account.label,
   basePrompt: () => {
     const source = account.base;
@@ -684,88 +718,56 @@ app.get('/api/screen-session',(req,res)=>{res.setHeader('Cache-Control','no-stor
 app.get('/profiles', requireAuth, (req,res)=>{ if(req.query.account!==undefined&&!tgAccounts.some(a=>a.key===req.query.account))return res.sendStatus(404); return ownerScreen(req,res,'conversation-profiles.html','profiles'); });
 
 app.get('/api/settings', requireAuth, (req, res) => {
-  const saved = readSettings();
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ ok: true, exists: !!saved,
-    capabilities: { root: rootAvailable, tools: true }, busy: isBusy(),
-    settings: { ...SETTINGS_DEF, ...(saved || {}), root: currentRootMode() } });
+  res.json({ ok: true, exists: fs.existsSync(SETTINGS_FILE),
+    capabilities: { root: rootAvailable && hasOwnerSession(req), tools: true }, busy: isBusy(),
+    settings: browserSettings() });
 });
 
-app.post('/api/settings', requireAuth, (req, res) => {
-  if (['character', 'customPrompt', 'customOn', 'systemPrompt', 'tailPiwep', 'tailDebri', 'tailLightcone', 'tailDirect',
+app.post('/api/settings', requireAuth, async (req, res) => {
+  if (['piOn', 'character', 'customPrompt', 'customOn', 'systemPrompt', 'tailPiwep', 'tailDebri', 'tailLightcone', 'tailDirect',
        'tailPiwepOn', 'tailDebriOn', 'tailLightconeOn', 'tailDirectOn']
       .some(key => req.body?.[key] !== undefined)
       && req.body?.personalitySchema !== 1) {
     return res.status(409).json({ error: 'Reload this page before changing shared personality settings' });
   }
-  if (req.body?.root === true && !rootAvailable) {
+  if (req.body?.root === true && (!rootAvailable || !hasOwnerSession(req))) {
     return res.status(403).json({ error: 'Server administration is unavailable' });
   }
   if (req.body?.memoryLimit !== undefined && ![100, 200].includes(Number(req.body.memoryLimit))) {
     return res.status(400).json({ error: 'Memory window must be 100 or 200 messages' });
   }
-  if (isBusy() && req.body?.memory !== undefined
-      && (req.body.memory !== false) !== ((readSettings() || SETTINGS_DEF).memory !== false)) {
-    return res.status(409).json({ error: 'Wait for the active task before resetting memory' });
-  }
-  if (isBusy() && req.body?.root !== undefined
-      && rootEnabled(req.body.root) !== currentRootMode()) {
-    return res.status(409).json({ error: 'Wait for the active task before changing root' });
-  }
   try {
-    const before = (readSettings() || SETTINGS_DEF).memory !== false;
-    const settings = writeSettings(req.body);
-    if (settings.memory !== before) {
-      const id = resetSession();
-      setSession(id);
-      clearMessages();
-      pushChatChanged('reset');
+    const { data } = webProfiles.readWeb();
+    const keys = ['piOn','customPrompt','customOn','character','systemPrompt','memory','memoryLimit'];
+    const patch = Object.fromEntries(Object.entries(req.body || {}).filter(([k]) => keys.includes(k)));
+    if ('memoryLimit' in patch) patch.memoryLimit = Number(patch.memoryLimit);
+    const compatibility = webCompatibility(req.body || {});
+    if (req.body?.root !== undefined) {
+      if (Object.keys(patch).length || Object.keys(compatibility).length) throw Error('Save Root separately');
+      saveWebRoot(req, req.body.root);
+    } else if (Object.keys(patch).length || Object.keys(compatibility).length) {
+      await saveWebSettings(data.revision, patch, undefined, compatibility);
     }
-    res.json({ ok: true, capabilities: { root: rootAvailable, tools: true }, settings });
+    res.json({ ok: true, capabilities: { root: rootAvailable && hasOwnerSession(req), tools: true }, settings: browserSettings() });
   } catch (e) {
-    res.status(500).json({ error: (e as Error).message });
+    res.status(e instanceof ProfileConflict ? 409 : 400).json({ error: (e as Error).message });
   }
 });
 
 /* Forget the conversation: a new epoch whose checkpoint is 'now'. */
-app.post('/api/memory/new', requireAuth, (req, res) => {
+app.post(['/api/memory/new', '/api/memory/restore'], requireAuth, async (req, res) => {
   if (!isAuthenticated(req)) return res.status(403).json({ error: 'Owner access required' });
-  if (isBusy()) return res.status(409).json({ error: 'Wait for the active task' });
-  const current = readSettings() || { ...SETTINGS_DEF };
-  const next = { ...current, memory: true, memoryEpoch: crypto.randomUUID(), memoryResetAt: Date.now(), at: Date.now() };
   try {
-    const temporary = SETTINGS_FILE + '.' + crypto.randomUUID() + '.tmp';
-    fs.writeFileSync(temporary, JSON.stringify(next, null, 2), { mode: 0o600 });
-    fs.renameSync(temporary, SETTINGS_FILE);
+    await saveWebSettings(webProfiles.readWeb().data.revision, { memory: true }, req.path.endsWith('/new') ? 'reset' : 'restore');
+    const id = resetSession();
+    setSession(id);
+    clearMessages();
+    pushChatChanged('reset');
+    res.json({ ok: true, settings: browserSettings(), session: id });
   } catch (e) {
-    return res.status(500).json({ error: (e as Error).message });
+    res.status(e instanceof ProfileConflict ? 409 : 400).json({ error: (e as Error).message });
   }
-  const id = resetSession();
-  setSession(id);
-  clearMessages();
-  pushChatChanged('reset');
-  res.json({ ok: true, settings: next, session: id });
-});
-
-/* Re-attach the retained history: a new epoch that starts from the beginning. */
-app.post('/api/memory/restore', requireAuth, (req, res) => {
-  if (!isAuthenticated(req)) return res.status(403).json({ error: 'Owner access required' });
-  if (isBusy()) return res.status(409).json({ error: 'Wait for the active task' });
-  // Owner chose to restore the previous context instead of starting with an empty window.
-  const current = readSettings() || { ...SETTINGS_DEF };
-  const next = { ...current, memory: true, memoryEpoch: crypto.randomUUID(), memoryResetAt: 0, at: Date.now() };
-  try {
-    const temporary = SETTINGS_FILE + '.' + crypto.randomUUID() + '.tmp';
-    fs.writeFileSync(temporary, JSON.stringify(next, null, 2), { mode: 0o600 });
-    fs.renameSync(temporary, SETTINGS_FILE);
-  } catch (e) {
-    return res.status(500).json({ error: (e as Error).message });
-  }
-  const id = resetSession();
-  setSession(id);
-  clearMessages();
-  pushChatChanged('reset');
-  res.json({ ok: true, settings: next, session: id });
 });
 
 app.get('/api/chat/usage', requireAuth, async (req, res) => {
@@ -793,7 +795,7 @@ app.get('/api/chat/usage', requireAuth, async (req, res) => {
     }
 
     const contextUsage = await piContextStatus.read(active, selectedModel, curFile, piContextConfig(), isBusy());
-    const thinkingState = await chatThinking.get(selectedModel, piContextConfig());
+    const thinkingState = await webThinking(webProfiles.readWeb().settings);
     // Do not deliver an old model/session snapshot after an asynchronous restoration.
     if (active !== currentSession() || selectedModel !== modelId()) {
       res.json({ ok: false });

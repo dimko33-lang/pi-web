@@ -6,17 +6,19 @@ Unknown future roles inherit only the common set; existing admission gates still
 import json
 from pathlib import Path
 
-POLICY = json.loads(Path(__file__).with_name('tool-policy.json').read_text())
-BUILTINS = frozenset(('read', 'bash', 'edit', 'write'))
+POLICY = json.loads(Path('/usr/local/lib/pi-tools/policy.json').read_text())
 
 
-def tools_for(role, *, telegram_message=False, telegram_group=False):
-    scopes = {'telegram_message': telegram_message, 'telegram_group': telegram_group}
-    active = POLICY['common'] + ([] if role in scopes else POLICY.get(role, []))
-    for scope, enabled in scopes.items():
-        if enabled:
-            active += POLICY.get(scope, [])
-    return tuple(dict.fromkeys(active))
+def tools_for_grants(*grants):
+    return frozenset(tool for grant in grants if grant for tool in POLICY[grant])
+
+
+def telegram_role_grants(role):
+    return {
+        'owner': ('telegram_operator', 'telegram_access_admin'),
+        'channel_owner': ('telegram_reader', 'telegram_operator'),
+        'channel': ('telegram_reader',),
+    }.get(role, ())
 
 
 def role_for(uid, channel, actor_id, owner_id, public_chat_id, lightcone_id, debri_ids, curvelab_id):

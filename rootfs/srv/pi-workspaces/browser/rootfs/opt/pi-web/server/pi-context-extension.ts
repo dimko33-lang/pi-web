@@ -1,10 +1,31 @@
 import './legacy-compat.ts';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { writeSync } from 'node:fs';
+import { readFileSync, writeSync } from 'node:fs';
 
-/** Observation only: FD 3 is private telemetry, never JSON chat output or history. */
+/** Private turn instructions and FD 3 telemetry stay separate from chat output. */
 export default function (pi: ExtensionAPI) {
   if (process.env.PI_WEB_CONTEXT_FD !== '3') return;
+  const systemFile = process.env.PI_WEB_PROFILE_PROMPT;
+  if (systemFile) {
+    const text = readFileSync(systemFile, 'utf8');
+    pi.on('before_agent_start', event => { event.systemPromptOptions.forceSystemPrompt = text; });
+  }
+  const limit = Number(process.env.PI_WEB_MEMORY_LIMIT);
+  if (limit === 100 || limit === 200) {
+    pi.on('context', event => {
+      // Cut at a user boundary, never between a tool call and its results.
+      let earlier = 0;
+      for (let i = event.messages.length - 1; i >= 0; i--) {
+        const message = event.messages[i];
+        if (message.role === 'user' || (message.role === 'assistant' && message.content.some(part => part.type === 'text'))) earlier++;
+        if (earlier > limit + 1) {
+          const first = event.messages.findIndex((entry, pos) => pos > i && entry.role === 'user');
+          if (first > 0) return { messages: event.messages.slice(first) };
+          break;
+        }
+      }
+    });
+  }
   let last = '';
   const publish = (_event: unknown, ctx: ExtensionContext) => {
     try {

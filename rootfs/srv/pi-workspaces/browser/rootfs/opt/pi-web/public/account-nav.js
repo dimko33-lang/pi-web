@@ -4,19 +4,22 @@ export const selected=data=>new URL(location.href).searchParams.get('account')??
 export const label=a=>({dim:'Dim',nikita:'Nikita'}[a.key]??a.label);
 export function accountSwitches(form,list,active,profile,reportError){
   const row=form.elements.voiceOutput.closest('.format-switches');
-  for(const a of [...list].sort((a,b)=>a.key==='dim'?-1:b.key==='dim'?1:0)){
+  const telegramAccounts=profile===null?[]:[...list].sort((a,b)=>a.key==='dim'?-1:b.key==='dim'?1:0);
+  for(const a of telegramAccounts){
     const link=document.createElement('a');link.className='toggle';link.dataset.accountToggle=a.key;
     link.href='/profiles?'+new URLSearchParams({account:a.key,chat:profile});link.textContent=label(a);
     if(a.key===active){link.setAttribute('aria-current','page');link.onclick=e=>e.preventDefault();}
     row.append(link);
   }
-  row.querySelector('[data-account-toggle=nikita]')?.after(...['pro','plus'].map(plan=>{
+  const plans=['pro','plus'].map(plan=>{
     const button=document.createElement('button');
     button.className='toggle';button.type='button';button.dataset.openaiAccount=plan;
     button.textContent=plan==='pro'?'Pro':'Plus';paintSubscription(button);
     button.addEventListener('click',()=>void switchSubscription(plan,reportError));
     return button;
-  }));
+  });
+  if(profile===null)row.append(...plans);
+  else row.querySelector('[data-account-toggle=nikita]')?.after(...plans);
 }
 
 const subscriptionApi='/api/openai/account';

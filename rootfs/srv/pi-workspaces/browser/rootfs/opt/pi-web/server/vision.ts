@@ -6,10 +6,10 @@ import { captureBrowser, type CaptureTarget } from './vision-browser.ts';
 export function createVision({ origin, capture = captureBrowser, now = Date.now }: {
   origin: string; capture?: typeof captureBrowser; now?: () => number;
 }) {
-  const turns = new Map<string, { cookie?: string; count: number; pending: boolean; controller: AbortController }>();
+  const turns = new Map<string, { cookie?: string; pending: boolean; controller: AbortController }>();
   function beginTurn(cookie?: string) {
     const token = crypto.randomBytes(32).toString('hex');
-    turns.set(token, { cookie, count: 0, pending: false, controller: new AbortController() });
+    turns.set(token, { cookie, pending: false, controller: new AbortController() });
     return { token, endpoint: origin + '/api/vision/capture' };
   }
   function endTurn(token?: string) {
@@ -21,8 +21,8 @@ export function createVision({ origin, capture = captureBrowser, now = Date.now 
     const turn = turns.get(token);
     if (!turn || !authorized(turn.cookie)) throw new Error('Capture requires an authenticated active turn');
     if (target !== 'chat') throw new Error('Capture target must be chat');
-    if (turn.pending || turn.count >= 8) throw new Error('Capture limit reached or another capture is running');
-    turn.pending = true; turn.count++;
+    if (turn.pending) throw new Error('Another chat capture is running');
+    turn.pending = true;
     const signal = AbortSignal.any([turn.controller.signal, AbortSignal.timeout(30000)]);
     try {
       const image = await capture({ origin, target, cookie: turn.cookie, signal });

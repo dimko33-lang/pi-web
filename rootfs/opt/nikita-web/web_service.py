@@ -9,10 +9,13 @@ import socket
 import struct
 import subprocess
 
+# Service-wide capacity; individual agents have a separate monotonic turn budget.
 LIMIT = asyncio.Semaphore(2)
+WORKER_TIME = 48
 
 async def handle(reader, writer):
     proc = None
+    tasks = []
     try:
         peer = writer.get_extra_info('socket').getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
         _, uid, _ = struct.unpack('3i', peer)
@@ -23,31 +26,50 @@ async def handle(reader, writer):
         if len(request) > 8192:
             raise ValueError('Web request is too large')
         data = json.loads(request)
-        if (browser and data.get('action') != 'web_read') or data.get('action') not in ('web_search', 'web_read'):
+        action = data.get('action')
+        if action not in ('web_read','web_search','browser') or (browser and action == 'web_search'):
             raise ValueError('Unknown web action')
-        async with LIMIT:
+        await asyncio.wait_for(LIMIT.acquire(), 5)
+        try:
             proc = await asyncio.create_subprocess_exec(
                 '/opt/nikita-web-venv/bin/python', '/opt/nikita-web/web_worker.py',
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                 start_new_session=True,
-                env={'PATH':'/usr/bin:/bin','HOME':'/var/lib/nikita-web','PLAYWRIGHT_BROWSERS_PATH':'/opt/nikita-web-browsers'})
-            output, _ = await asyncio.wait_for(proc.communicate(json.dumps(data).encode()), 48)
+                env={'PATH':'/usr/bin:/bin','HOME':'/var/lib/nikita-web','PLAYWRIGHT_BROWSERS_PATH':'/opt/nikita-web-browsers',
+                     'PI_PUBLIC_BROWSER_EGRESS':os.environ.get('PI_PUBLIC_BROWSER_EGRESS','')})
+            work = asyncio.create_task(proc.communicate(json.dumps(data, ensure_ascii=False).encode()))
+            tasks.append(work)
+            if action == 'browser':
+                # Native callers keep the request side open; closing it cancels the job.
+                disconnected = asyncio.create_task(reader.read(1))
+                tasks.append(disconnected)
+                done, _ = await asyncio.wait(tasks, timeout=WORKER_TIME, return_when=asyncio.FIRST_COMPLETED)
+                if disconnected in done or work not in done:
+                    raise ValueError('Browser job cancelled or timed out')
+            output, _ = await asyncio.wait_for(work, WORKER_TIME)
             if proc.returncode or len(output) > 1_000_000:
                 raise ValueError('Web worker failed')
             json.loads(output)
+        finally:
+            if proc:
+                try: os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError: pass
+                await proc.wait()
+            for task in tasks:
+                if not task.done(): task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            LIMIT.release()
     except Exception:
-        output = b'{"error":"Web service unavailable; do not claim successful verification."}'
-    finally:
-        if proc:
-            try: os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError: pass
-            await proc.wait()
+        output = b'{"error":"Web job unavailable, busy, or timed out; do not claim successful verification."}'
     try:
         writer.write(output.rstrip(b'\n') + b'\n')
         await writer.drain()
+    except ConnectionError:
+        pass
     finally:
         writer.close()
-        await writer.wait_closed()
+        try: await writer.wait_closed()
+        except ConnectionError: pass
 
 async def main():
     address = Path('/run/nikita-web/worker.sock')

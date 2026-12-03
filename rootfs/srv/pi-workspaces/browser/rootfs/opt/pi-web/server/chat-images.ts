@@ -7,7 +7,7 @@ export type ChatImage = { url: string; mimeType: string; capturedAt?: number; ta
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'chat-images');
 const extensions = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 
-export function createChatImages(directory: string) {
+export function createChatImages(directory: string, urlPrefix = '/api/chat/images/') {
   function file(name: string) {
     if (!/^[a-f0-9]{64}\.(png|jpg|webp)$/.test(name)) return null;
     const full = path.join(directory, name);
@@ -24,17 +24,18 @@ export function createChatImages(directory: string) {
     const name = crypto.createHash('sha256').update(bytes).digest('hex') + '.' + ext;
     fs.mkdirSync(directory, { recursive: true });
     if (!file(name)) fs.writeFileSync(path.join(directory, name), bytes, { mode: 0o600, flag: 'wx' });
-    return { ...metadata, mimeType, url: '/api/chat/images/' + name };
+    return { ...metadata, mimeType, url: urlPrefix + name };
   }
   function fromResult(result: any): ChatImage[] {
     const metadata = result?.details?.capture || {};
-    return (Array.isArray(result?.content) ? result.content : [])
-      .filter(part => part?.type === 'image').slice(0, 4).flatMap(part => {
+    const parts = Array.isArray(result?.content) ? [...result.content] : [];
+    if (result?.details?.attachment) parts.push(result.details.attachment);
+    return parts.filter(part => part?.type === 'image').slice(0, 4).flatMap(part => {
         try {
           return [save(part.data, part.mimeType, {
             ...(Number.isFinite(metadata.capturedAt) ? { capturedAt: metadata.capturedAt } : {}),
-            ...(metadata.target === 'chat' ? { target: metadata.target } : {}),
-            ...(metadata.source === 'agent-browser' ? { source: metadata.source } : {})
+            ...(['chat','curvelab','public','workspace'].includes(metadata.target) ? { target: metadata.target } : {}),
+            ...(['agent-browser','curvelab-preview','public-browser'].includes(metadata.source) ? { source: metadata.source } : {})
           })];
         } catch { return []; }
       });

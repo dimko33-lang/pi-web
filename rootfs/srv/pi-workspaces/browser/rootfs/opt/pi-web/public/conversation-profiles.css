@@ -119,9 +119,9 @@ html body header #profile-tabs a {text-decoration:none}
 html body header #profile-tabs a:not([aria-current=page]) {color:var(--switch-off)}
 html body header #profile-tabs a[aria-current=page] {color:var(--ink,#eee);-webkit-text-stroke:.35px currentColor}
 html body header #profile-tabs a:focus-visible {outline:1px solid var(--ink,#eee);outline-offset:2px}
-form .format-switches [data-account-toggle]:not([aria-current]),form .format-switches [data-openai-account][aria-pressed=false],form :is(.field-heading,.format-switches) .toggle:has(input:not(:checked)),form .field-heading .instruction-show[aria-expanded=false] {color:var(--switch-off)}
-form .format-switches [data-account-toggle][aria-current=page],form .format-switches [data-openai-account][aria-pressed=true],form .toggle:has(input:checked) {color:var(--ink,#eee);font-weight:600}
-form .format-switches button[data-openai-account] {background:none;border:0;padding:0}
+form .format-switches [data-account-toggle]:not([aria-current]),form .format-switches :is([data-openai-account],[data-profile-root])[aria-pressed=false],form :is(.field-heading,.format-switches) .toggle:has(input:not(:checked)),form .field-heading .instruction-show[aria-expanded=false] {color:var(--switch-off)}
+form .format-switches [data-account-toggle][aria-current=page],form .format-switches :is([data-openai-account],[data-profile-root])[aria-pressed=true],form .toggle:has(input:checked) {color:var(--ink,#eee);font-weight:600}
+form .format-switches button:is([data-openai-account],[data-profile-root]) {background:none;border:0;padding:0}
 form .number-slot .toggle:has(input:checked) {font-weight:inherit;-webkit-text-stroke:.35px currentColor}
 form .toggle:has(input:focus-visible) {outline-color:var(--ink,#eee)}
 @media(max-width:480px){.profile-toolbar{font-size:inherit}.profile-toolbar>.grid:first-child{width:100%;grid-template-columns:minmax(0,1fr) 2.5em}.profile-toolbar .memory-grid input[type=number]{width:3.5ch}}

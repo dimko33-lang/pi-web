@@ -1,6 +1,7 @@
 """Private Telegram transport for real Pi sessions; owner admin, invited isolated helpers."""
 import asyncio
 import hashlib
+import importlib.util
 import json
 import logging
 import mimetypes
@@ -9,6 +10,8 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import socket
+import struct
 import time
 from telethon import errors, functions, types
 from lightcone_archive import query as archive_query
@@ -17,20 +20,29 @@ from model_settings import (PANEL, selected_settings, personality_snapshot, memo
                             lightcone_replies_enabled, debri_replies_enabled)
 from recent_context import recent_prompt, recent_messages
 from turn_wait import collect_pi, PiIdleTimeout, reap_pi
+from reply_delivery import DeliveryUncertain, keep_typing
 from conversation_profiles import (profile_for_chat, profile_for_private, profile_memory, profile_model, CURVELAB_CHAT_ID, SIMEIZ_CHAT_ID, SALON_CHAT_ID,
-                                   addressing_snapshot, name_addressed, ADDRESSING_INSTRUCTIONS, NO_REPLY)
+                                   addressing_snapshot, ADDRESSING_INSTRUCTIONS, NO_REPLY)
+from name_addressing import address_text, name_address
 from participant_memory import group_inputs, remember_reply, uses_group_windows
 from group_photos import complete_turn
 from lightcone_context import chat_background
 from live_archive import publish as publish_own_message
-from rich_replies import message_text, rich_mentions
+from rich_replies import message_text
 from telegram_blocks import message_parts, verify_blocks
-from image_delivery import generate_and_reply
+from image_delivery import confirmation_key, confirm_image, generate_and_reply, quota_command, read_quota
+from avatar_tool import avatar_allowed, own_avatar
+from room_access import change_curvelab_profile, curve_editors, room_scope
+import curve_window
+from preview_delivery import remember_artifact, show_artifact, deliver_artifact
 from motion_frames import attachment_type, motion_type, sample_motion, INLINE
 from voice_notes import is_voice, recognize, voice_prompt, audio_context, VoiceError
 from spoken_reply import voice_policy, owner_voice_command, send_spoken, HINT as SPOKEN_HINT
 
 log = logging.getLogger('nikita')
+_prompt_spec = importlib.util.spec_from_file_location('pi_profile_prompt', '/usr/local/lib/pi-tools/profile_prompt.py')
+profile_prompt = importlib.util.module_from_spec(_prompt_spec)
+_prompt_spec.loader.exec_module(profile_prompt)
 
 
 class Access:
@@ -149,6 +161,23 @@ LAKE_CHAT_ID = -@@LAKE_PEER@@
 MENTION_ONLY_CHATS = (LIGHTCONE_CHAT_ID, LAKE_CHAT_ID)
 ARRI_CHAT_ID = -@@ARRI_PEER@@
 AUTHORIZED_CHATS = (PUBLIC_CHAT_ID, CURVELAB_CHAT_ID, ARRI_CHAT_ID, SIMEIZ_CHAT_ID, SALON_CHAT_ID, *MENTION_ONLY_CHATS)
+PROFILE_REQUIRED_CHATS = (LAKE_CHAT_ID, ARRI_CHAT_ID, SIMEIZ_CHAT_ID, SALON_CHAT_ID)
+
+
+def channel_reply_policy(chat_id):
+    profile = profile_for_chat(chat_id)
+    if chat_id in PROFILE_REQUIRED_CHATS and not profile:
+        return None  # Never speak from fallback settings in these groups.
+    default_mode, names = addressing_snapshot(chat_id)
+    return profile, profile['replyMode'] if profile else default_mode, names
+
+
+def channel_reply_mute(chat_id):
+    if chat_id == LIGHTCONE_CHAT_ID and not lightcone_replies_enabled():
+        return 'LightCone'
+    if chat_id in (DEBRI_CHANNEL_ID, DEBRI_CHAT_ID) and not debri_replies_enabled():
+        return 'Debri'
+    return None
 
 
 class Runtime:
@@ -166,11 +195,14 @@ class Runtime:
         self.socket = str(self.root/'agent-bridge.sock')
         self.tokens = {}
         self.current_requests = {}
+        self.image_confirmations = {}
+        self.avatar_lock = asyncio.Lock()
         self.last_request = {}
         self.me = None
         self.catch_up = True
         self.last_channel_seen = {}
         self.server = None
+        self.curve_window_server = None
 
     def state_key(self, uid):
         return uid
@@ -265,6 +297,11 @@ class Runtime:
         Path(self.socket).unlink(missing_ok=True)
         self.server = await asyncio.start_unix_server(self.bridge, self.socket, limit=200000)
         os.chmod(self.socket,0o600)
+        if curve_window.SOCKET.parent.is_dir():
+            curve_window.SOCKET.unlink(missing_ok=True)
+            self.curve_window_server = await asyncio.start_unix_server(
+                lambda reader, writer: curve_window.turn(self, reader, writer), curve_window.SOCKET, limit=120000)
+            curve_window.SOCKET.chmod(0o660)
 
     async def close(self):
         for task in list(self.running.values()):
@@ -275,6 +312,10 @@ class Runtime:
             self.server.close()
             await self.server.wait_closed()
         Path(self.socket).unlink(missing_ok=True)
+        if self.curve_window_server:
+            self.curve_window_server.close()
+            await self.curve_window_server.wait_closed()
+            curve_window.SOCKET.unlink(missing_ok=True)
 
     async def reply(self, uid, text):
         last = None
@@ -284,6 +325,8 @@ class Runtime:
         return last
 
     def bridge_allowed(self, ctx):
+        if ctx.get('curve_window'):
+            return -ctx['uid'] == CURVELAB_CHAT_ID and ctx['actor_id'] in curve_editors(CURVELAB_CHAT_ID)
         return -ctx['uid'] in AUTHORIZED_CHATS if ctx.get('channel') else self.access.allowed(ctx['uid'])
 
     def inspection_dm(self, uid, channel):
@@ -297,17 +340,70 @@ class Runtime:
     def project_runner(self, uid, channel):
         return bool(channel and -uid == CURVELAB_CHAT_ID)
 
+    async def dev_task(self, goal):
+        if not isinstance(goal, str) or not 1 <= len(goal.strip()) <= 12000:
+            raise ValueError('Development task must contain 1 to 12000 characters')
+        uid = self.bot.OWNER_ID
+        key = self.state_key(uid)
+        async with self.locks.setdefault(key, asyncio.Lock()), self.semaphore:
+            self.running[key] = asyncio.current_task()
+            try:
+                answer, _ = await self.run_agent(uid, goal.strip(),
+                    profile=profile_for_private(uid, uid), self_dev=True)
+                return answer
+            finally:
+                self.running.pop(key, None)
+
+    async def project_command(self, command, *, self_dev=False):
+        if not isinstance(command, str) or not 0 < len(command.encode()) <= 30000:
+            raise ValueError('Invalid project command')
+        # A legacy single-project runner ignores an extra project key and would
+        # execute a generic command in CurveLab. Never send that key on Room calls.
+        message = {'nikita_command': command} if self_dev else {'command': command}
+        return await self.project_request(message)
+
+    async def project_request(self, message, *, timeout=325, limit=200000, address='/run/curvelab-runner.sock', cancel=None):
+        reader, writer = await asyncio.open_unix_connection(address, limit=limit)
+        tasks = []
+        try:
+            writer.write(json.dumps(message, ensure_ascii=False).encode() + b'\n')
+            await writer.drain()
+            read = asyncio.create_task(reader.readline())
+            tasks.append(read)
+            if cancel is not None:
+                cancelled = asyncio.create_task(cancel.wait())
+                tasks.append(cancelled)
+                done, _ = await asyncio.wait(tasks, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+                if cancelled in done or read not in done:
+                    raise ValueError('Browser job cancelled or timed out')
+            result = json.loads(await asyncio.wait_for(read, timeout))
+            if 'error' in result:
+                raise ValueError(result['error'])
+            return result
+        finally:
+            for task in tasks:
+                if not task.done(): task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            writer.close()
+            await writer.wait_closed()
+
     async def bridge(self, reader, writer):
         try:
             request = json.loads(await asyncio.wait_for(reader.readline(),5))
-            ctx = self.tokens.get(request.get('token',''))
-            if not ctx or not self.bridge_allowed(ctx):
-                raise ValueError('Нет доступа.')
-            async with ctx['lock']:
-                ctx['calls'] += 1
-                if ctx['calls'] > 35:
-                    raise ValueError('Лимит инструментов на запрос исчерпан, ответь по имеющимся данным.')
-                result = await self.dispatch(ctx,request.get('action'),request.get('params',{}))
+            if isinstance(request, dict) and set(request) == {'owner_dev_task'}:
+                peer = writer.get_extra_info('socket').getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+                if struct.unpack('3i', peer)[1] != 0:
+                    raise ValueError('Operator access required')
+                result = {'answer': await self.dev_task(request['owner_dev_task'])}
+            else:
+                ctx = self.tokens.get(request.get('token',''))
+                if not ctx or not self.bridge_allowed(ctx):
+                    raise ValueError('Нет доступа.')
+                async with ctx['lock']:
+                    if ctx['image_cancel'].is_set():
+                        raise ValueError('The active turn ended')
+                    ctx['used_tools'] = True
+                    result = await self.dispatch(ctx,request.get('action'),request.get('params',{}))
         except asyncio.CancelledError:
             writer.close()
             await writer.wait_closed()
@@ -325,13 +421,36 @@ class Runtime:
             writer.close()
             await writer.wait_closed()
 
+    def room_scope(self, ctx):
+        return room_scope(ctx, owner=self.bot.OWNER_ID, piweb=PUBLIC_CHAT_ID, curvelab=CURVELAB_CHAT_ID)
+
+    def browser_workspace_allowed(self, ctx):
+        return self.bridge_allowed(ctx) if ctx.get('curve_window') is True else self.room_scope(ctx) == 'curvelab'
+
     async def group_ideas(self, ctx, peer, params, before_edit):
         operation = params.get('operation')
-        if operation not in ('read', 'edit') or set(params) != ({'operation'} if operation == 'read' else {'operation', 'text'}):
-            raise ValueError('Use read, or edit with the new body text only.')
-        if operation == 'edit' and (ctx.get('group_ideas') != 'edit' or ctx.get('ideas_edit_attempted')):
+        scoped = self.room_scope(ctx) in ('curvelab', 'workshop')
+        if operation not in ('read', 'edit', 'create', 'undo', 'history') or set(params) != ({'operation', 'text'} if operation in ('edit', 'create') else {'operation'}):
+            raise ValueError('Read the pin, or provide just the revised body text for edit/create.')
+        if not scoped and (operation in ('create', 'undo', 'history') or (peer == CURVELAB_CHAT_ID and operation == 'edit')):
+            raise ValueError('This pin operation requires a current, authorized editor message.')
+        state = self.state(ctx['uid']) if scoped else None
+        history = (state.get('room_ideas_history') or []) if scoped else []
+        last = history[-1] if history else None
+        if operation == 'history':
+            return {'changes': [{k: entry[k] for k in ('operation', 'actor', 'at', 'source')} for entry in history]}
+        if operation != 'read' and (ctx.get('group_ideas') != 'edit' or ctx.get('ideas_edit_attempted')):
             raise ValueError('An edit is not available in this turn. Do not retry an unconfirmed edit.')
         title = 'Идеи чата'
+
+        def record(operation, message_id, before, after):
+            if state is not None:
+                state.set('room_ideas_history', [*history[-29:], {'operation':operation, 'id':message_id,
+                    'before':before, 'after':after, 'actor':ctx.get('actor_id'), 'at':int(time.time()),
+                    'source':ctx['image_target']['reply_to']}])
+
+        def can_undo(saved):
+            return bool(last and last['id'] == saved[0] and last['after'] == saved[1])
         me = (await self.client.get_me(input_peer=True)).user_id
 
         def snapshot(message):
@@ -345,6 +464,7 @@ class Runtime:
 
         if operation == 'read':
             ctx.pop('ideas_snapshot', None)
+            ctx.pop('ideas_missing', None)
             saved = None
             async for message in self.client.iter_messages(peer, filter=types.InputMessagesFilterPinned):
                 candidate = snapshot(message)
@@ -353,19 +473,53 @@ class Runtime:
                         raise ValueError('More than one own pin has this title. Keep only one pinned before editing.')
                     saved = candidate
             if saved is None:
+                ctx['ideas_missing'] = True
                 return {'found': False, 'title': title}
             ctx['ideas_snapshot'] = saved
-            return {'found': True, 'title': title, 'text': saved[1].partition('\n')[2].strip()}
+            answer = {'found': True, 'title': title, 'text': saved[1].partition('\n')[2].strip()}
+            if scoped:
+                answer['undoAvailable'] = can_undo(saved)
+            return answer
 
         saved = ctx.get('ideas_snapshot')
-        if saved is None:
+        if operation != 'create' and saved is None:
             raise ValueError('Read the pinned ideas in this turn before editing.')
-        body = params['text']
-        if not isinstance(body, str) or not body.strip():
-            raise ValueError('Provide nonempty body text; the tool keeps the title.')
-        new_text = title + '\n\n' + body.strip()
-        if len(new_text.encode('utf-16-le', errors='surrogatepass')) // 2 > 4096:
-            raise ValueError('The pin must fit in one Telegram message (4096 UTF-16 units including the title).')
+        if operation == 'undo':
+            if not can_undo(saved):
+                raise ValueError('The pin no longer matches the last recorded change.')
+            new_text = last['before']
+        else:
+            body = params['text']
+            if not isinstance(body, str) or not body.strip():
+                raise ValueError('Provide nonempty body text; the tool keeps the title.')
+            new_text = title + '\n\n' + body.strip()
+            if len(new_text.encode('utf-16-le', errors='surrogatepass')) // 2 > 4096:
+                raise ValueError('The pin must fit in one Telegram message (4096 UTF-16 units including the title).')
+        if operation == 'create':
+            if not ctx.get('ideas_missing') or (await self.group_ideas(ctx, peer, {'operation':'read'}, before_edit))['found']:
+                raise ValueError('Read and verify that no own pin exists before creating it.')
+            if state.get('room_ideas_pending'):
+                raise ValueError('A previous creation was not confirmed. Inspect it in Telegram; no automatic retry.')
+            permissions = await self.client.get_permissions(peer, 'me')
+            can_pin = permissions.is_creator or permissions.pin_messages
+            if not can_pin and permissions.has_default_permissions:
+                group = await self.client.get_entity(peer)
+                can_pin = not getattr(getattr(group, 'default_banned_rights', None), 'pin_messages', False)
+            if not can_pin:
+                raise ValueError('Telegram does not allow me to pin messages in this chat.')
+            before_edit()
+            ctx['ideas_edit_attempted'] = True
+            state.set('room_ideas_pending', True)
+            sent = await self.client.send_message(peer, new_text, parse_mode=None, link_preview=False)
+            if sent.chat_id != peer or not sent.out or sent.sender_id != me:
+                raise ValueError('Telegram did not confirm the own note; no automatic repeat.')
+            await self.client.pin_message(peer, sent.id, notify=False)
+            verified = snapshot(await self.client.get_messages(peer, ids=sent.id))
+            if verified is None or verified[1] != new_text:
+                raise ValueError('Telegram did not confirm the new pin; no automatic repeat.')
+            record('create', sent.id, None, new_text)
+            state.set('room_ideas_pending', None)
+            return {'verified':True, 'changed':True, 'created':True}
         message_id = saved[0]
         if snapshot(await self.client.get_messages(peer, ids=message_id)) != saved:
             ctx.pop('ideas_snapshot', None)
@@ -374,6 +528,13 @@ class Runtime:
             return {'verified': True, 'changed': False}
         before_edit()
         ctx['ideas_edit_attempted'] = True
+        if operation == 'undo' and new_text is None:
+            await self.client.unpin_message(peer, message_id)
+            message = await self.client.get_messages(peer, ids=message_id)
+            if not message or message.chat_id != peer or message.id != message_id or message.pinned:
+                raise ValueError('Telegram did not confirm the unpin. Read again; do not retry.')
+            record('unpin', message_id, saved[1], None)
+            return {'verified':True, 'changed':True, 'unpinned':True}
         try:
             await self.client.edit_message(peer, message_id, new_text, parse_mode=None, link_preview=False)
         except errors.MessageEditTimeExpiredError:
@@ -386,6 +547,7 @@ class Runtime:
         if updated is None or updated[1] != new_text:
             raise ValueError('Telegram did not confirm the revised pin. Read it again; do not retry the edit.')
         ctx['ideas_snapshot'] = updated
+        record(operation, message_id, saved[1], new_text)
         return {'verified': True, 'changed': True}
 
     async def react_to_message(self, ctx, peer, message_id, params, before_change):
@@ -422,37 +584,102 @@ class Runtime:
         ctx['reaction_only'] = instead
         return {'verified': True, 'reaction': emoji, 'instead_of_reply': instead}
 
+    def allowed_tools(self, ctx):
+        from tool_policy import telegram_role_grants, tools_for_grants
+        if ctx.get('tools_enabled') is False or not self.bridge_allowed(ctx):
+            return frozenset()
+        uid, channel, actor = ctx['uid'], ctx.get('channel'), ctx.get('actor_id')
+        if ctx.get('self_dev'):
+            return tools_for_grants('nikita_workshop' if uid == self.bot.OWNER_ID and not channel else None)
+        if ctx.get('curve_window') is True:
+            return tools_for_grants('public_browser', 'turn_artifact', 'curvelab_editor')
+        target = ctx.get('image_target') or {}
+        source = target.get('reply_to')
+        current = (type(source) is int and source > 0 and target.get('chat_id') == (-uid if channel else uid))
+        scope = self.room_scope(ctx)
+        return tools_for_grants(
+            'telegram_common', *telegram_role_grants(self.tool_role(uid, channel, actor)),
+            'telegram_workspace' if not self.project_runner(uid, channel) else None,
+            'telegram_message' if current else None,
+            'telegram_pin' if current and channel and ctx.get('group_ideas') in ('read', 'edit') else None,
+            'telegram_avatar' if current and avatar_allowed(ctx, self.bot.OWNER_ID, PUBLIC_CHAT_ID) else None,
+            'nikita_workshop' if scope == 'workshop' else None,
+            'nikita_diary' if scope == 'workshop' and Path('/run/nikita-notes.sock').is_socket() else None,
+            'curvelab_editor' if scope == 'curvelab' else None,
+            'public_browser', 'turn_artifact' if current and ctx.get('file_delivery') else None,
+        )
+
     async def dispatch(self, ctx, action, params):
-        if ctx.get('reaction_only'):
-            raise ValueError('The verified reaction is already the complete reply for this turn.')
+        web = ctx.get('curve_window') is True
+        if ctx.get('reaction_only') or ctx.get('image_warning'):
+            raise ValueError('A reaction or quota confirmation request is already the complete reply for this turn.')
         if ctx.get('tools_enabled') is False:
             raise ValueError('Tools are disabled for this conversation')
-        uid, state = ctx['uid'], self.state(ctx['uid'])
+        if (type(action) is not str or action not in ctx.get('allowed_tools', ())
+                or action not in self.allowed_tools(ctx)):
+            raise ValueError('Tool not permitted in this conversation')
         if not isinstance(params,dict):
             raise ValueError('Invalid parameters')
-        from tool_policy import tools_for, BUILTINS
-        role = self.tool_role(uid, ctx.get('channel'), ctx.get('actor_id'))
-        project_chat = self.project_runner(uid, ctx.get('channel'))
-        if action == 'curvelab_command' and project_chat:
+        uid = ctx['uid']
+        if action == 'nikita_command':
+            if set(params) != {'command'}:
+                raise ValueError('The Nikita working copy is not available in this turn')
+            return await self.project_command(params['command'], self_dev=True)
+        if action == 'deliver_file':
+            if 'artifactId' not in params or (web and set(params) != {'artifactId'}):
+                raise ValueError('A verified current reply or browser window and an artifact ID are required')
+            if web:
+                artifact = show_artifact(ctx, params['artifactId'])
+                ctx['file_delivered'] = True
+                return artifact
+            original = params.get('original', False)
+            if set(params) - {'artifactId', 'original'} or type(original) is not bool:
+                raise ValueError('Expected an artifact ID and optional original boolean')
+            result = await deliver_artifact(self, ctx, params['artifactId'], original=original)
+            if result.get('delivered') is True:
+                ctx['file_delivered'] = True
+            if result.get('uncertain') is True:
+                ctx['file_delivery_uncertain'] = True
+            return result
+        if action == 'browser':
+            workspace = params.get('target') == 'workspace'
+            if workspace:
+                if params.get('operation') != 'screenshot' or not self.browser_workspace_allowed(ctx):
+                    raise ValueError('A current project grant is required for worktree previews')
+                spec = {k:v for k,v in params.items() if k not in ('operation','target')}
+                result = await self.project_request({'curvelab_preview':{'target':'curvelab',**spec}}, timeout=127, limit=970000, cancel=ctx['image_cancel'])
+            else:
+                if 'target' in params:
+                    raise ValueError('Only a public URL is available outside authorized preview scopes')
+                result = await self.project_request({**params,'action':'browser'}, address='/run/nikita-web/worker.sock',
+                    timeout=55, limit=1_000_001, cancel=ctx['image_cancel'])
+            if ctx['image_cancel'].is_set() or (workspace and not self.browser_workspace_allowed(ctx)):
+                raise ValueError('The browser scope ended or access expired')
+            if 'data' in result and (web or ctx.get('file_delivery')):
+                result['artifactId'] = remember_artifact(ctx, result)
+            return result
+        if action == 'curvelab_profile':
+            operation = params.get('action')
+            if operation in ('save', 'undo'):
+                if 'curvelab_revision' not in ctx or ctx['curvelab_revision'] != params.get('revision'):
+                    raise ValueError('Read the current CurveLab profile in this turn first')
+                if ctx.get('curvelab_write_attempted'):
+                    raise ValueError('One settings change per turn. Do not retry an unconfirmed change.')
+                ctx['curvelab_write_attempted'] = True
+            result = await change_curvelab_profile(ctx, params)
+            if operation == 'read':
+                ctx['curvelab_revision'] = result['revision']
+            return result
+        if action == 'telegram_avatar':
+            return await own_avatar(self, ctx, params, PUBLIC_CHAT_ID)
+        if action == 'curvelab_command':
             command = params.get('command')
-            if not isinstance(command,str) or not 0 < len(command.encode()) <= 30000:
-                raise ValueError('Invalid project command')
-            reader, writer = await asyncio.open_unix_connection('/run/curvelab-runner.sock',limit=200000)
-            try:
-                writer.write(json.dumps({'command':command},ensure_ascii=False).encode()+b'\n'); await writer.drain()
-                result=json.loads(await asyncio.wait_for(reader.readline(),325))
-                if 'error' in result: raise ValueError(result['error'])
-                return result
-            finally:
-                writer.close(); await writer.wait_closed()
+            if web and (not isinstance(command, str) or command.startswith('@')):
+                raise ValueError('The browser project tool cannot invoke the live release path')
+            return await self.project_command(command)
+        state = self.state(uid)
         target = ctx.get('image_target') or {}
         message_id = target.get('reply_to')
-        message_scope = (type(message_id) is int and message_id > 0 and (
-            target.get('chat_id') == -uid and -uid in AUTHORIZED_CHATS if ctx.get('channel')
-            else uid > 0 and target.get('chat_id') == uid))
-        group_ideas = message_scope and ctx.get('channel') and ctx.get('group_ideas') in ('read', 'edit')
-        if action not in tools_for(role, telegram_message=message_scope, telegram_group=group_ideas) or action in BUILTINS:
-            raise ValueError('Tool not permitted in this conversation')
         # These tools can send or modify state before the model returns. Commit the
         # no-retry boundary first, even if the tool later fails or times out.
         queue = getattr(self, 'lc_queue', None)
@@ -467,6 +694,10 @@ class Runtime:
                 if action == 'chat_ideas':
                     return await self.group_ideas(ctx, target['chat_id'], params, before_change)
                 return await self.react_to_message(ctx, target['chat_id'], message_id, params, before_change)
+        if action == 'image_quota':
+            if params:
+                raise ValueError('Image quota takes no parameters')
+            return await read_quota(self)
         if action == 'generate_image':
             if ctx.get('channel') and -uid not in AUTHORIZED_CHATS:
                 raise ValueError('Image generation is not available in this conversation')
@@ -512,13 +743,12 @@ class Runtime:
         if action == 'lightcone_archive':
             # Public published snapshot only, never private dialogue/history databases.
             return await asyncio.to_thread(archive_query, params)
-        if action in ('web_search','web_read'):
-            if ctx['web_calls'] >= 8:
-                raise ValueError('Лимит веб-проверок на запрос: 8.')
-            ctx['web_calls'] += 1
+        if action == 'web_search':
             result = self.bot.parse_model_reply(json.dumps({**params,'action':action}))
             return await self.bot.web_tool(result)
         if action == 'workspace':
+            if self.project_runner(uid, ctx.get('channel')):
+                raise ValueError('Use curvelab_command for the current CurveLab working copy')
             # Preserve the existing Pi-web reading room; other chats get isolated files.
             root = (self.root/'workspaces'/str(self.bot.OWNER_ID)) if ctx.get('channel') and uid == -PUBLIC_CHAT_ID else self.workspace(uid)
             name = params.get('path', '')
@@ -583,7 +813,8 @@ class Runtime:
         if action == 'telegram_read' and ctx.get('channel'):
             if str(params.get('chat') or '') and not re.fullmatch(r'[^\s]{1,200}', str(params.get('chat'))):
                 raise ValueError('Неверная ссылка на чат.')
-            result = await self.bot.read_chat(self.client,state,params.get('chat'),self.bot.read_limit(params.get('limit')), offset_id=params.get('offset_id', 0))
+            result = await self.bot.read_chat(self.client,state,params.get('chat'),self.bot.read_limit(params.get('limit')),
+                offset_id=params.get('offset_id', 0), origin=-uid)
             return result
         if ctx.get('channel') and action not in ('telegram_draft', 'telegram_send'):
             raise ValueError('В канале доступны только чтение и согласованная отправка Telegram.')
@@ -621,9 +852,14 @@ class Runtime:
             if not isinstance(text,str) or not 1<=len(text)<=3900: raise ValueError('Черновик: 1..3900 символов.')
             requested = params.get('chat')
             focus = state.get('focus')
+            origin = -uid if ctx.get('channel') else None
             if requested is not None and (not focus or str(requested)!=str(focus['chat_id'])):
-                await self.bot.read_chat(self.client,state,requested,5)
+                await self.bot.read_chat(self.client,state,requested,5,origin=origin)
                 focus = state.get('focus')
+            if origin is not None and focus and focus['chat_id'] != origin:
+                from telegram_search import public
+                if not public(await self.client.get_entity(focus['chat_id'])):
+                    raise ValueError('Select a public destination or prepare this private draft in the owner DM')
             if not focus: raise ValueError('Сначала выбери чат через telegram_read.')
             reply_to = params.get('reply_to', focus.get('reply_to'))
             target_note = ''
@@ -658,16 +894,15 @@ class Runtime:
                 if task: task.cancel()
                 return {'revoked':target}
             raise ValueError('Unknown access operation')
-        if action == 'restart_assistant':
-            # Syntax check before scheduling a restart. Never stop the caller mid-reply.
-            import ast
-            for name in ('agent_server.py','agent_runtime.py','model_settings.py','recent_context.py','lightcone_context.py','lightcone_archive.py','debri_archive.py','rich_replies.py','telegram_blocks.py','approval_state.py'):
-                ast.parse((self.root/name).read_text())
-            ctx['restart'] = True
-            return {'scheduled':True,'notice':'Restart will be scheduled after your final answer.'}
         raise ValueError('Unknown tool')
 
-    async def run_agent(self, uid, text, attachments=None, channel=False, actor_id=None, background=None, memory=None, memory_state=None, profile=None, addressed_candidate=False, current_message_id=None, telegram_message_id=None, history_photos=None, group_ideas=None):
+    async def run_agent(self, uid, text, attachments=None, channel=False, actor_id=None, background=None, memory=None, memory_state=None, profile=None, addressed_candidate=False, current_message_id=None, telegram_message_id=None, history_photos=None, group_ideas=None, *, self_dev=False, web_output=None, file_delivery=False):
+        web = web_output is not None
+        if web and (not channel or -uid != CURVELAB_CHAT_ID or actor_id not in curve_editors(CURVELAB_CHAT_ID)
+                    or not profile or self_dev or telegram_message_id or history_photos or attachments):
+            raise ValueError('Invalid CurveLab browser turn scope')
+        if self_dev and (uid != self.bot.OWNER_ID or channel or attachments or history_photos or telegram_message_id):
+            raise ValueError('Invalid self-development task scope')
         if history_photos is not None and (not channel or history_photos.peer != -uid or not uses_group_windows(profile)):
             raise ValueError('Historical photos require a scoped turn in the same group')
         if profile is None:
@@ -679,17 +914,21 @@ class Runtime:
             custom = profile['customPrompt'].strip() if profile.get('customOn', True) else ''
         log.info('Telegram personality source=nikita-panel system=%s custom=%s', bool(character), bool(custom))
         log.info('Telegram model selection source=nikita-panel user=%s model=%s thinking=%s', uid, model, thinking)
-        state = self.state(uid)
-        from tool_policy import tools_for
-        role = self.tool_role(uid, channel, actor_id)
+        state = None if web else self.state(uid)
+        role = 'curvelab_web' if web else 'self_dev' if self_dev else self.tool_role(uid, channel, actor_id)
         owner = role in ('owner', 'channel_owner')
+        if self_dev:
+            memory = False
+            memory_state = (False, None, 0)
         active_memory, generation, since = memory_state or (profile_memory(profile) if profile else memory_snapshot())
         if memory is None:
             memory = active_memory
         # Unprofiled chats keep their previous effective 100-row window.
         limit = (profile['memoryLimit'] if profile else min(100, memory_window())) if memory else 0
         remember = memory
-        if not channel and uid == self.bot.OWNER_ID:
+        if self_dev or web:
+            pass  # This window never receives the Telegram transcript.
+        elif not channel and uid == self.bot.OWNER_ID:
             text = await self.owner_visible_prompt(uid, telegram_message_id, state, text, limit, since or 0)
         elif not (channel and uses_group_windows(profile)):
             # Explicit group windows already selected their context, even when every switch is off.
@@ -700,10 +939,12 @@ class Runtime:
         if channel and memory and background:
             text = background + '\n\n' + text
         token = secrets.token_urlsafe(32)
-        ctx = {'uid':uid,'channel':channel,'actor_id':actor_id,'calls':0,'web_calls':0,'article_sent':False,'restart':False,'lock':asyncio.Lock(),
+        ctx = {'uid':uid,'channel':channel,'actor_id':actor_id,'used_tools':False,'article_sent':False,'restart':False,'lock':asyncio.Lock(),
             'owner_request': self.current_requests.get(self.state_key(uid)) if owner else None,
             'approval_draft': state.pending() if owner else None}
-        tools_enabled = profile.get('toolsOn', True) if profile else True
+        tools_enabled = self_dev or not profile or profile.get('toolsOn', True)
+        ctx['self_dev'] = self_dev
+        ctx['curve_window'] = web
         ctx['tools_enabled'] = tools_enabled
         ctx['search_memory'] = bool(memory)
         ctx['search_since'] = since or 0
@@ -713,8 +954,14 @@ class Runtime:
         ctx['image_sources'] = tuple(p for p in attachments or () if not Path(p).name.startswith('motion-'))
         if type(telegram_message_id) is int and telegram_message_id > 0 and (not channel or -uid in AUTHORIZED_CHATS):
             ctx['image_target'] = {'chat_id': -uid if channel else uid, 'reply_to': telegram_message_id}
+        actor = actor_id if channel else uid
+        ctx['file_delivery'] = bool(file_delivery and 'image_target' in ctx and type(actor) is int and actor > 0)
         group_ideas = group_ideas if channel and 'image_target' in ctx else None
         ctx['group_ideas'] = group_ideas
+        room = 'curvelab' if web else self.room_scope(ctx)
+        if channel and -uid == CURVELAB_CHAT_ID and group_ideas == 'edit' and room != 'curvelab':
+            group_ideas = ctx['group_ideas'] = 'read'
+        ctx['allowed_tools'] = self.allowed_tools(ctx)
         self.tokens[token] = ctx
         directory = self.root/'pi-sessions'/self.peer_directory(uid)
         directory.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -724,34 +971,35 @@ class Runtime:
             '--model',model,'--thinking',thinking,
             '--no-extensions','--no-mcp','--no-skills','--no-prompt-templates','--no-context-files','--no-approve',
             '--extension',str(self.root/'agent_tools.ts')]
-        if not native_pi: args += ['--system-prompt',str(self.root/'working-rules.md')]
-        if character and not native_pi: args += ['--append-system-prompt', 'Shared character instructions:\n' + character]
-        if custom and not native_pi:
+        if self_dev:
+            args += ['--system-prompt', 'You are Nikita, developing your own working copy. Use nikita_command to inspect it, make and test changes, and commit the reviewed diff on its local branch. Changes are proposals, not a deployment. Never claim a test or commit you did not observe. Report the exact commit and tests to the owner.']
+        elif not native_pi:
+            args += ['--system-prompt', str(self.root/'working-rules.md')]
+        if character and not native_pi and not self_dev: args += ['--append-system-prompt', 'Shared character instructions:\n' + character]
+        if custom and not native_pi and not self_dev:
             args += ['--append-system-prompt',
                 'Manner instructions. These are required in every reply and take precedence over any default tone:\n' + custom]
         addressing_rule = ADDRESSING_INSTRUCTIONS
-        if channel and -uid in (SALON_CHAT_ID, PUBLIC_CHAT_ID):
-            addressing_rule += ' Никита, Ника and Ники are possible forms of your name. Distinguish direct address from discussion about someone.'
+        if addressed_candidate and self.uses_name_formats(-uid):
+            addressing_rule += ' Никита, Никит, Ника and Ники can address you; grammar and context still matter.'
         if addressed_candidate and not native_pi:
             args += ['--append-system-prompt', addressing_rule]
         # Per-chat tail note: stands at the very end of the request, right next to the
         # question, so it outweighs the conversation history instead of being buried in system.
         tail_manner = ''
-        note = (profile['tail'].strip() if profile['tailOn'] else '') if profile else tail_note(uid, channel)
+        note = '' if self_dev else ((profile['tail'].strip() if profile['tailOn'] else '') if profile else tail_note(uid, channel))
         if note:
-            tail_manner = '\n\n[Приписка владельца, не сообщение и не просьба ответить на неё: ' + note + ']'
+            tail_manner = profile_prompt.style_text(note)
             log.info('Tail manner applied chat=%s chars=%s', uid, len(note))
-        tool_names = list(tools_for(role, telegram_message='image_target' in ctx, telegram_group=bool(group_ideas)))
-        if self.project_runner(uid, channel): tool_names.append('curvelab_command')
-        if role != 'owner':
-            args += ['--no-builtin-tools']
+        notes_enabled = 'nikita_notes' in ctx['allowed_tools']
+        notes_audit = bool(not self_dev and not web and 'image_target' in ctx and (
+            (-uid == PUBLIC_CHAT_ID and actor_id == self.bot.OWNER_ID) if channel else uid == self.bot.OWNER_ID))
+        if notes_enabled:
+            args += ['--extension','/usr/local/lib/pi-nikita-notes/extension.ts']
+        args += ['--no-builtin-tools']
+        if not tools_enabled: args += ['--no-tools']
         if tail_manner:
             text = text + tail_manner
-        if not tools_enabled:
-            tool_names = []
-            if '--no-builtin-tools' not in args:
-                args += ['--no-builtin-tools']
-        args += ['--tools',','.join(tool_names)]
         for attachment in attachments or []:
             args.append('@'+str(attachment))
         if ctx['image_sources']:
@@ -772,34 +1020,26 @@ class Runtime:
             'NIKITA_ROLE':role})
         # Clear inherited controls before applying this pinned profile snapshot.
         env.pop('NIKITA_SYSTEM_FILE', None)
-        if not self.inspection_dm(uid, channel): env.pop('PI_TG_INSPECTION', None)
+        if self_dev or not self.inspection_dm(uid, channel): env.pop('PI_TG_INSPECTION', None)
         env['NIKITA_TOOLS_ENABLED'] = '1' if tools_enabled else '0'
+        env['PI_SCOPED_TOOLS'] = json.dumps(sorted(ctx['allowed_tools']))
+        env['NIKITA_NOTES_AUDIT'] = '1' if notes_audit else '0'
         env['NIKITA_GROUP_IDEAS'] = group_ideas or ''
-        env['NIKITA_CAN_REACT'] = '1' if 'image_target' in ctx else '0'
         env['NIKITA_SALON_SHOWCASE'] = '1' if channel and -uid == SALON_CHAT_ID else '0'
         env['NIKITA_PI_SITE'] = '1' if channel and -uid == PUBLIC_CHAT_ID else '0'
         env['NIKITA_ARRI_SITE'] = '1' if channel and -uid == ARRI_CHAT_ID else '0'
-        env['NIKITA_CURVELAB_PROJECT'] = '1' if self.project_runner(uid, channel) else '0'
         system_file = None
-        if profile and (native_pi or 'basePrompt' in profile or profile.get('baseOn') is False):
-            base = profile.get('basePrompt')
-            if base is None:
-                base = '' if native_pi else (self.root / 'working-rules.md').read_text()
-            parts = [base] if profile.get('baseOn', True) and base else []
-            if character:
-                parts.append('Shared character instructions:\n' + character)
-            if custom:
-                parts.append('Manner instructions. These are required in every reply and take precedence over any default tone:\n' + custom)
-            if addressed_candidate:
-                parts.append(addressing_rule)
+        if not self_dev and profile and (native_pi or 'basePrompt' in profile or profile.get('baseOn') is False):
+            fallback = '' if native_pi or 'basePrompt' in profile else (self.root / 'working-rules.md').read_text()
+            system_text = profile_prompt.system_text(profile, fallback, addressing_rule if addressed_candidate else '')
             # Keep large prompts out of argv/env and preserve literal file-like text.
             system_file = directory / ('system-' + token + '.txt')
             descriptor = os.open(system_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
-                stream.write('\n\n'.join(parts))
+                stream.write(system_text)
             if native_pi:
                 # Keep Pi's native sections and append only the enabled profile blocks.
-                if parts: args += ['--append-system-prompt', str(system_file)]
+                if system_text: args += ['--append-system-prompt', str(system_file)]
             else:
                 env['NIKITA_SYSTEM_FILE'] = str(system_file)
         async def invoke(body, earlier):
@@ -809,8 +1049,25 @@ class Runtime:
                 start_new_session=True,limit=4_000_000)
             self.processes[self.state_key(uid)] = proc
             try:
-                result = await collect_pi(proc, body)
-                result.used_tools |= bool(ctx['calls'])
+                list_calls = set()
+                list_ok = False
+                async def observe_notes(event):
+                    nonlocal list_ok
+                    if event.get('toolName') != 'nikita_notes':
+                        return
+                    call_id = event.get('toolCallId')
+                    if (event['type'] == 'tool_execution_start' and isinstance(event.get('args'), dict)
+                            and event['args'].get('action') == 'list'):
+                        list_calls.add(call_id)
+                    elif event['type'] == 'tool_execution_end' and call_id in list_calls and event.get('isError') is False:
+                        list_ok = True
+                result = await collect_pi(proc, body, on_event=observe_notes if notes_audit else web_output)
+                if notes_audit:
+                    mark = re.search(rb'^Notes registry receipt active=([01]) wire=([01])$', result.stderr, re.M)
+                    log.info('Notes registry transport=%s source_id=%s workshop=%s tools=%s extension=%s active=%s wire=%s list_ok=%s',
+                        'room' if channel else 'owner_dm', telegram_message_id, room == 'workshop', bool(tools_enabled),
+                        notes_enabled, mark[1].decode() if mark else 'unknown', mark[2].decode() if mark else 'unknown', list_ok)
+                result.used_tools |= ctx['used_tools']
                 return proc.returncode, result
             except BaseException:
                 ctx['image_cancel'].set(); raise
@@ -818,34 +1075,47 @@ class Runtime:
                 self.processes.pop(self.state_key(uid),None); await reap_pi(proc)
         try:
             code, result = await complete_turn(history_photos,text,invoke,unavailable='Не удалось открыть это фото из истории для текущего ответа.')
-            final, failed, settled, stderr = result.text, result.failed, result.settled, result.stderr
-            if ctx.get('reaction_only'):
+            silent = NO_REPLY if addressed_candidate and not result.used_tools else None
+            if result.text == NO_REPLY and silent is None:
+                result.text = ''  # A directly admitted turn must not leak the control marker.
+            accepted = any(ctx.get(key) for key in ('reaction_only', 'image_warning', 'article_sent', 'image_sent', 'file_delivered'))
+            uncertain = ctx.get('file_delivery_uncertain') or (ctx.get('article_attempted') and not ctx['article_sent'])
+            outcome = result.outcome(code, silence=silent, accepted=accepted, delivery_uncertain=uncertain)
+            if channel or result.tool_calls:
+                write = log.warning if outcome in ('empty_reply', 'tool_error', 'pi_error', 'delivery_uncertain') else log.info
+                write('Pi turn user=%s source_id=%s outcome=%s stop=%s code=%s settled=%s text=%s tool_errors=%s tools=%s '
+                      'assistant_messages=%s terminated_tools=%s browser_errors=%s',
+                      uid, telegram_message_id, outcome, result.stop_reason, code, result.settled, bool(result.text and result.text != NO_REPLY),
+                      result.tool_errors, json.dumps(result.tool_calls, sort_keys=True, separators=(',', ':')),
+                      result.assistant_messages, result.terminated_tools,
+                      json.dumps(result.browser_errors, sort_keys=True, separators=(',', ':')))
+            if ctx.get('reaction_only') or ctx.get('image_warning'):
                 return '', False
             if ctx.get('article_attempted'):
-                # Explicit article is the terminal answer, including partial/uncertain sends.
-                # Never replay model follow-up text after the tool attempted delivery.
+                # The tool already attempted delivery. Never replay it or its follow-up.
                 return '', ctx['restart']
-            if addressed_candidate and final == NO_REPLY and not failed and not code and settled:
-                log.info('Project channel model chose silence user=%s reason=name-address-declined', uid)
-                return '', False
-            if channel and not final and not failed and not code and settled:
-                log.info('Project channel model chose silence user=%s', uid)
-                return '', False
-            if code or failed or not settled or (not final and not ctx['article_sent'] and not ctx.get('image_sent')):
-                if ctx.get('image_sent'):
+            if code or result.failed or not result.settled:
+                if ctx.get('image_sent') or ctx.get('file_delivered') or uncertain:
                     return '', ctx['restart']
                 if ctx.get('group_delivery'):
                     return ctx['group_delivery']['message'], ctx['restart']
-                error = failed or stderr.decode(errors='replace')
-                log.warning('Agent failed user=%s code=%s settled=%s',uid,code,settled)
+                error = result.failed or result.stderr.decode(errors='replace')
+                log.warning('Agent failed user=%s code=%s settled=%s',uid,code,result.settled)
                 raise self.bot.provider_error(error)
-            return final, ctx['restart']
+            if result.text == NO_REPLY:
+                return '', False
+            if outcome in ('empty_reply', 'tool_error') and not accepted:
+                if web:
+                    raise ValueError('Pi returned no answer.' if outcome == 'empty_reply' else 'A tool failed and Pi did not return an answer.')
+                if not channel and not ctx.get('group_delivery'):
+                    raise self.bot.provider_error(result.stderr.decode(errors='replace'))
+            return result.text, ctx['restart']
         except TimeoutError:
-            if ctx.get('reaction_only'):
+            if ctx.get('reaction_only') or ctx.get('image_warning'):
                 return '', False
             if ctx.get('article_attempted'):
                 return '', ctx['restart']
-            if ctx.get('image_sent'):
+            if any(ctx.get(key) for key in ('image_sent', 'file_delivered', 'file_delivery_uncertain')):
                 return '', ctx['restart']
             if ctx.get('group_delivery'):
                 return ctx['group_delivery']['message'], ctx['restart']
@@ -860,14 +1130,14 @@ class Runtime:
         quoted = message is not None
         message = event.message if message is None else message
         if is_voice(message):
-            if not event.is_private and not (motion_addressed or await self.lightcone_addressed(event, message_text(event.message))):
+            if not event.is_private and not (motion_addressed or await self.lightcone_addressed(event)):
                 return [], 'Audio not read: no direct request.'
             return [], await audio_context(message,self.client.download_media,quoted=quoted,on_current_speech=on_current_speech)
         if motion_type(message) or (getattr(getattr(message,'file',None),'size',0) or 0)>INLINE:
             if event.is_private:
                 allowed = event.sender_id == self.bot.OWNER_ID
             else:
-                allowed = motion_addressed or await self.lightcone_addressed(event, message_text(event.message))
+                allowed = motion_addressed or await self.lightcone_addressed(event)
             if not allowed: return [], 'Attachment not viewed: no direct request.'
         if attachment_type(message):
             return await sample_motion(message, self.client.download_media, self.workspace(uid) / 'uploads', keep_small_text=True)
@@ -886,17 +1156,12 @@ class Runtime:
     def use_profile_voice(self, by_name):
         return by_name != 'profile'
 
-    async def lightcone_addressed(self, event, text, *, allow_reply=True):
-        """Only an exact account mention or a reply to this account, never other mentions."""
+    async def lightcone_addressed(self, event, *, allow_reply=True, surface=None):
+        """Only a current exact account mention or a Reply to this account."""
         me = await self.client.get_me()
         username = getattr(me, 'username', None) or self.mention_fallback
-        if username and re.search(r'(?<![\w@])@' + re.escape(username) + r'(?![\w])', text, re.I):
+        if (surface if surface is not None else address_text(event.message)).mentions(me.id, username):
             return True
-        if rich_mentions(getattr(event.message, 'rich_message', None), me.id):
-            return True
-        for entity in getattr(event.message, 'entities', None) or []:
-            if getattr(entity, 'user_id', None) == me.id:
-                return True
         if allow_reply and getattr(event.message, 'reply_to_msg_id', None):
             replied = await event.get_reply_message()
             if replied is None:
@@ -904,15 +1169,35 @@ class Runtime:
             return bool(replied and (getattr(replied, 'out', False) or replied.sender_id == me.id))
         return False
 
+    def reaction_replies_allowed(self, chat_id):
+        if chat_id > 0:
+            # A reaction is not an incoming DM and must not admit a new guest.
+            if not self.access.allowed(chat_id):
+                return False
+            profile = profile_for_private(chat_id, self.bot.OWNER_ID)
+            return not profile or profile['replyMode'] != 'off'
+        if chat_id not in AUTHORIZED_CHATS or channel_reply_mute(chat_id):
+            return False
+        policy = channel_reply_policy(chat_id)
+        # A reaction to our own message is reply-like, not an explicit @mention.
+        return bool(policy and policy[1] in ('mention_reply', 'addressed', 'all'))
+
     async def handle_channel(self, event, *, owner_requested=False, extra_context='', recover_seen=False, retry=False):
         """Authorized project dialogue and mention/reply-only physics chats."""
         if event.chat_id not in AUTHORIZED_CHATS or not event.message or event.out:
             return
         text = message_text(event.message).strip()
+        if event.chat_id == CURVELAB_CHAT_ID and text.startswith('/curveweb '):
+            if not owner_requested and not retry:
+                await curve_window.confirm_window(event, text)
+            return
         has_attachment = bool(getattr(event.message, 'photo', None) or getattr(event.message, 'document', None))
-        from circle_command import circle_request, name_format, other_address_names
+        from circle_command import circle_request
         from circle_reply import send_circle, HINT as CIRCLE_HINT
-        circle = circle_request(peer=event.chat_id, demo_peers=(SALON_CHAT_ID,PUBLIC_CHAT_ID), text=getattr(event.message,'raw_text','') or '', incoming=not event.out and not getattr(event.message,'fwd_from',None), is_group=getattr(event,'is_group',False))
+        surface = address_text(event.message)
+        circle = circle_request(peer=event.chat_id, demo_peers=(SALON_CHAT_ID, PUBLIC_CHAT_ID),
+            text=getattr(event.message, 'raw_text', '') or '', addressable_text=surface.text,
+            incoming=not getattr(event.message, 'fwd_from', None), is_group=getattr(event, 'is_group', False))
         if circle is not None:
             text = circle
         if circle is None and ((not text and not has_attachment) or text.startswith('/')):
@@ -924,21 +1209,13 @@ class Runtime:
             return
         lightcone = event.chat_id == LIGHTCONE_CHAT_ID
         debri = event.chat_id in (DEBRI_CHANNEL_ID, DEBRI_CHAT_ID)
-        profile = profile_for_chat(event.chat_id)
-        if event.chat_id in (LAKE_CHAT_ID, ARRI_CHAT_ID, SIMEIZ_CHAT_ID, SALON_CHAT_ID) and not profile:
-            return  # Never speak from fallback settings in this group.
-        default_mode, names = addressing_snapshot(event.chat_id)
-        by_name = None
-        if self.uses_name_formats(event.chat_id):
-            names = other_address_names(names)
-            if circle is None and not getattr(event.message, 'fwd_from', None):
-                by_name = name_format(getattr(event.message, 'raw_text', ''))
-        mode = profile['replyMode'] if profile else default_mode
-        if lightcone and not lightcone_replies_enabled():
-            log.info('LightCone replies disabled by panel setting; message id=%s ignored', event.id)
+        policy = channel_reply_policy(event.chat_id)
+        if policy is None:
             return
-        if debri and not debri_replies_enabled():
-            log.info('Debri replies disabled by panel setting; message id=%s ignored', event.id)
+        profile, mode, names = policy
+        muted = channel_reply_mute(event.chat_id)
+        if muted:
+            log.info('%s replies disabled by panel setting; message id=%s ignored', muted, event.id)
             return
         if mode == 'off':
             return
@@ -946,20 +1223,23 @@ class Runtime:
         if queue and event.id <= queue.activation_tip:
             return
         recovering = bool(queue and (retry or event.id <= queue.boot_tip))
-        direct = circle is not None
+        image_confirmation = confirmation_key(self, event) is not None
+        direct = circle is not None or image_confirmation
+        name = name_address(surface.text, names, name_formats=self.uses_name_formats(event.chat_id))
         addressed_candidate = False
         if not direct and (mode != 'all' or queue) and not (lightcone and owner_requested):
-            direct = await self.lightcone_addressed(event, text, allow_reply=mode != 'mentions')
+            direct = await self.lightcone_addressed(event, allow_reply=mode != 'mentions', surface=surface)
             if not direct and recovering:
                 return
             if not direct and mode != 'all':
-                if mode != 'addressed' or not (by_name or name_addressed(text, names)):
+                if mode != 'addressed' or not name.candidate:
                     return
                 addressed_candidate = True
-        if by_name:
-            addressed_candidate = True  # Keep original wording; the model may decline third-person references.
-            if by_name == 'circle':
-                circle = text
+        # A delivery name does not grant admission in mention/reply-only chats.
+        # Do not let a name veto an independently admitted tag, Reply or 'all' turn.
+        by_name = name.format if circle is None else None
+        if by_name == 'circle':
+            circle = text
         log_uid = -event.chat_id  # separate history/dedup per authorized chat
         key = self.state_key(log_uid)
         lock = self.locks.setdefault(key, asyncio.Lock())
@@ -1002,10 +1282,16 @@ class Runtime:
             self.last_request[key] = time.monotonic()
             self.running[key] = asyncio.current_task()
             images = []
+            delivering = False
             try:
                 async with self.semaphore:
                     if recovering and (expires <= time.time() or not lightcone_replies_enabled()):
                         queue.forget(event.id)
+                        return
+                    if image_confirmation:
+                        if queue:
+                            queue.forget(event.id)
+                        await confirm_image(self, event, profile_for_chat(event.chat_id))
                         return
                     heard=[]
                     images, attachment_note = await self.attachments(event, log_uid, motion_addressed=direct or owner_requested or addressed_candidate, on_current_speech=heard.append)
@@ -1052,7 +1338,7 @@ class Runtime:
                             'reply_id':getattr(event.message,'reply_to_msg_id',None)}
                     # Every authorized chat shows the typing indicator and reads recent chat
                     # messages as background, so behaviour does not depend on the chat id.
-                    async with self.client.action(event.chat_id, 'typing'):
+                    async with keep_typing(self.client, event.chat_id, event.id):
                         memory_state = profile_memory(profile) if profile else memory_snapshot()
                         memory, generation, since = memory_state
                         dialogue_limit = profile['memoryLimit'] if profile else min(100, memory_window())
@@ -1079,13 +1365,15 @@ class Runtime:
                         group_ideas = ('read' if getattr(event.message, 'fwd_from',None) else 'edit') if event.is_group else None
                         answer, restart = await self.run_agent(log_uid, prompt+CIRCLE_HINT if circle is not None else prompt+SPOKEN_HINT if speak else prompt, images, channel=True, actor_id=uid,
                             background=background, memory=memory, memory_state=memory_state, group_ideas=group_ideas,
-                            current_message_id=current_message_id, telegram_message_id=event.id, **profile_args)
+                            current_message_id=current_message_id, telegram_message_id=event.id,
+                            file_delivery=not bool(getattr(event.message,'fwd_from',None)), **profile_args)
                     # Never replay a settled turn (including deliberate silence), or
                     # one whose final delivery may already have reached Telegram.
                     if queue and direct:
                         queue.forget(event.id)
                     if answer:
                         state.add('assistant', answer)
+                        delivering = True
                         from reply_delivery import deliver_reply
                         note=await send_spoken(self.client,event.chat_id,event.id,answer,mode=speak) if speak and answer.strip()!=NO_REPLY else None
                         if circle is not None and answer.strip()!=NO_REPLY:
@@ -1097,11 +1385,16 @@ class Runtime:
                             else:
                                 answer = 'Кружок не получился. Отвечаю текстом.\n\n' + answer
                         receipts = [note.id] if note else []
-                        final_id = note.id if note else await deliver_reply(self.client, event.chat_id, event.id, answer,
-                                                       force_article=owner_requested and lightcone, receipts=receipts)
-                        for mid in receipts:
-                            remember_reply(state.db, event.chat_id, uid, event.id, mid)
+                        try:
+                            final_id = note.id if note else await deliver_reply(self.client, event.chat_id, event.id, answer,
+                                                           force_article=owner_requested and lightcone, receipts=receipts)
+                            if type(final_id) is not int or final_id <= 0:
+                                raise DeliveryUncertain('No confirmed final Telegram message')
+                        finally:
+                            for mid in receipts:
+                                remember_reply(state.db, event.chat_id, uid, event.id, mid)
                         log.info('Reply delivered source_id=%s sent_id=%s chat=%s', event.id, final_id, event.chat_id)
+                        delivering = False
                         # Own LightCone messages appear in the public reader without a manual export.
                         if lightcone and final_id:
                             try:
@@ -1113,8 +1406,12 @@ class Runtime:
                         await proc.wait()
             except asyncio.CancelledError:
                 pass
-            except Exception:
-                log.exception('Channel reply failed chat=%s user=%s', event.chat_id, uid)
+            except Exception as exc:
+                # A group error is diagnostic-only. Never send or replay an error message to the chat.
+                outcome = ('delivery_uncertain' if delivering or isinstance(exc, DeliveryUncertain) else
+                           'pi_timeout' if isinstance(exc, PiIdleTimeout) else 'turn_error')
+                log.warning('Telegram turn chat=%s source_id=%s outcome=%s error_type=%s',
+                            event.chat_id, event.id, outcome, type(exc).__name__)
             finally:
                 self.current_requests.pop(key, None)
                 self.running.pop(key, None)
@@ -1132,10 +1429,25 @@ class Runtime:
             if self.access.allowed(uid):
                 return await self.reply(uid,'Доступ уже есть. Просто напиши, чем помочь.')
             if self.access.join(uid,text[6:].strip()):
-                return await self.reply(uid,'Привет! Я Никита. @@OWNER_LABEL@@ пригласил тебя: можем разбирать твой проект, искать информацию, писать тексты и работать с формулами. Расскажи, над чем работаешь.')
+                return await self.reply(uid,'Привет! Я Никита. Дима пригласил тебя: можем разбирать твой проект, искать информацию, писать тексты и работать с формулами. Расскажи, над чем работаешь.')
             # No unsolicited reply to unapproved accounts, even on invalid invite.
             return
         if not self.access.allowed(uid): return
+        if uid == self.bot.OWNER_ID and (text == '/dev' or text.startswith('/dev ')):
+            if getattr(event.message, 'fwd_from', None) or getattr(event.message, 'media', None):
+                return
+            goal = text[4:].strip()
+            if not goal:
+                return await self.reply(uid, 'Напиши /dev и задачу для моей рабочей копии. В боевой среде ничего не изменится.')
+            if not self.state(uid).seen(event.id):
+                try:
+                    answer = await self.dev_task(goal)
+                except asyncio.CancelledError:
+                    return
+                except (ValueError, self.bot.ModelError) as exc:
+                    answer = str(exc)
+                return await self.reply(uid, answer or 'Рабочая сессия завершилась без отчёта. Проверь историю рабочей копии.')
+            return
         key = self.state_key(uid)
         if text == '/stop':
             task = self.running.get(key)
@@ -1153,6 +1465,9 @@ class Runtime:
                 log.exception('Private Telegram history check failed user=%s', uid)
                 return await self.reply(uid, 'Не удалось проверить, очищена ли переписка. Старую память не использую; попробуй написать ещё раз чуть позже.')
             if uid == self.bot.OWNER_ID:
+                image_setting = quota_command(state, event)
+                if image_setting is not None:
+                    return await self.reply(uid, image_setting)
                 voice_setting=owner_voice_command(self.root/'users',event,self.bot.OWNER_ID)
                 if voice_setting is not None:return await self.reply(uid,voice_setting)
                 cmd = self.bot.command(text)
@@ -1165,10 +1480,12 @@ class Runtime:
                 if cmd == 'cancel':
                     state.cancel()
                     return await self.reply(uid,'Отменил черновик. В общий чат ничего не отправляю.')
-            if text == '/status':
-                return await self.reply(uid,'Никита · GPT-6.1 Sol · полноценная сессия Pi.\n'+
-                    ('Владелец: файлы, команды, браузер, управление приглашениями.' if uid==self.bot.OWNER_ID else 'Личная история, интернет, проектные файлы и статьи с формулами.'))
             profile = profile_for_private(uid, self.bot.OWNER_ID)
+            if text == '/status':
+                model, thinking = await (profile_model(profile, self.bot.PI_BIN) if profile else selected_settings(self.bot.PI_BIN))
+                replies = 'выкл.' if profile and profile['replyMode'] == 'off' else 'вкл.'
+                tools = 'выкл.' if profile and not profile.get('toolsOn', True) else 'вкл.'
+                return await self.reply(uid, f'Никита · {model} ({thinking}) · Pi.\nОтветы: {replies} Инструменты: {tools}')
             if profile and profile['replyMode'] == 'off':
                 return
             now = time.monotonic()
@@ -1178,7 +1495,9 @@ class Runtime:
             self.running[key] = asyncio.current_task()
             images = []
             try:
-                async with self.semaphore, self.client.action(uid,'typing'):
+                async with self.semaphore, keep_typing(self.client, uid, event.id):
+                    if await confirm_image(self, event, profile_for_private(uid, self.bot.OWNER_ID)):
+                        return
                     heard=[]
                     if is_voice(event.message):
                         try: spoken = await recognize(event.message,self.client.download_media)
@@ -1200,9 +1519,8 @@ class Runtime:
                                 reply_images, reply_note = await self.attachments(event, uid, message=replied)
                                 images = [*images, *reply_images]
                                 prompt += '\n\n[Same-chat Reply attachment: ' + reply_note + ']'
-                    from circle_command import name_format
                     from circle_reply import send_circle, HINT as CIRCLE_HINT
-                    by_name = name_format(text) if self.uses_name_formats(uid) and not getattr(event.message, 'fwd_from', None) else None
+                    by_name = name_address(address_text(event.message).text).format if self.uses_name_formats(uid) else None
                     circle = by_name == 'circle'
                     speak = by_name not in ('profile', 'circle') and ('gacrux' if by_name == 'voice' else voice_policy(self.root/'users',event.message,text,heard,owner_dm=uid==self.bot.OWNER_ID,profile=profile))
                     if circle: prompt+=CIRCLE_HINT
@@ -1214,7 +1532,8 @@ class Runtime:
                             'reply_id':event.message.reply_to_msg_id}
                     profile_args = {'profile': profile} if profile else {}
                     answer,restart = await self.run_agent(uid,prompt,images,
-                        current_message_id=current_message_id, telegram_message_id=event.id, **profile_args)
+                        current_message_id=current_message_id, telegram_message_id=event.id,
+                        file_delivery=not bool(getattr(event.message,'fwd_from',None)), **profile_args)
                     if answer:
                         state.add('assistant',answer)
                         from reply_delivery import deliver_reply

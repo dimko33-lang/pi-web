@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import net from 'node:net';
 import { Router } from 'express';
 
-type Profile = {
+export type Profile = {
+  root?: boolean;
   textOutput?: boolean; voiceOutput?: boolean; voicePreset?: 'gacrux' | 'charon-elder';
   model: string; thinking: string; systemPrompt: boolean; character: string;
   customPrompt: string; customOn?: boolean; basePrompt?: string; baseOn?: boolean; piOn?: boolean; toolsOn?: boolean; tail: string; tailOn: boolean; memory: boolean;
@@ -13,7 +15,7 @@ type Profile = {
 };
 type CatalogEntry = {
   id: string; label: string; chatId: number | null; chatIds?: number[];
-  kind?: 'group' | 'private' | 'private_default'; tailKey: string;
+  kind?: 'group' | 'private' | 'private_default' | 'web'; tailKey: string;
   backgroundLimit?: number; enabledKey?: string;
 };
 const windows = [['personOn', 'personLimit'], ['groupOn', 'memoryLimit'], ['backgroundOn', 'backgroundLimit']] as const;
@@ -27,6 +29,15 @@ function panelSettings(settings: Profile, entry: CatalogEntry) {
 }
 // Keep the former tag-only value readable without silently widening old settings.
 const modes = ['mention_reply', 'addressed', 'mentions', 'all', 'off'];
+const roomText = {character:8000, customPrompt:20000, basePrompt:30000, tail:4000};
+const roomFlags = ['systemPrompt','customOn','baseOn','tailOn','memory','personOn','groupOn','backgroundOn'];
+const roomFields = [...Object.keys(roomText), ...roomFlags, ...windows.map(([, count]) => count), 'replyMode'];
+type RoomGrant = { socket: string; peer: number; users: () => readonly number[]; link?: (actor:number, code:string) => unknown };
+type RoomChange = { revision:number; actor:number; at:number; keys:string[]; before:Record<string,unknown>; after:Record<string,unknown>; undo?:number };
+const plain = (v: any) => v && typeof v === 'object' && !Array.isArray(v);
+const own = (v: any, keys: string[]) => Object.fromEntries(keys.map(k => [k, Object.hasOwn(v,k) ? v[k] : null]));
+
+export class ProfileConflict extends Error {}
 
 export function createConversationProfiles(options: {
   catalog: CatalogEntry[]; title: string; bound: boolean;
@@ -34,16 +45,27 @@ export function createConversationProfiles(options: {
   basePrompt: () => string;
   models: () => string[]; thinking: (model: string) => Promise<{ levels: string[]; level: string }>;
   notice?: (entry: CatalogEntry) => string;
+  room?: RoomGrant;
+  file?: string;
+  legacyWeb?: boolean;
+  webCompatibility?: (legacy: object) => Record<string, unknown>;
+  webRoot?: { available: boolean; read: () => boolean };
+  web?: { describe: () => any; thinking: (model: string) => Promise<{levels: string[]; level: string}>;
+    save: (revision: number, patch: unknown) => Promise<unknown>;
+    setRoot: (req: any, value: unknown) => void };
 }) {
   const entries = (data: any): CatalogEntry[] => !options.bound ? options.catalog : [...options.catalog, ...(data.extra || [])].map(e => {
     const chatId = Object.hasOwn(data.bindings || {}, e.id) ? data.bindings[e.id] : e.chatId;
     return { ...e, chatId, chatIds: chatId ? [chatId] : [] };
   });
-  const file = path.join(options.directory, 'conversation-profiles.json');
+  const file = options.file || path.join(options.directory, 'conversation-profiles.json');
   const router = Router();
   const read = () => {
     try {
       const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (options.legacyWeb && plain(value) && !Object.hasOwn(value, 'version')) {
+        return { version: 1, revision: 0, profiles: {}, compatibility: options.webCompatibility?.(value) };
+      }
       if (value.version !== 1 || !Number.isInteger(value.revision) || !value.profiles) throw Error('Invalid conversation profiles');
       return value;
     } catch (error) {
@@ -61,16 +83,22 @@ export function createConversationProfiles(options: {
       return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
     }
   };
-  const view = (data: ReturnType<typeof read>) => ({
-    addressingNames: addressingNames(),
-    title: options.title, revision: data.revision,
-    profiles: entries(data).map(entry => ({ id: entry.id, label: entry.label, chatId: entry.chatId,
-      chatIds: entry.chatIds || (entry.chatId ? [entry.chatId] : []), kind: entry.kind || 'group',
-      notice: options.notice?.(entry) || '',
-      independent: !!data.profiles[entry.id], settings: panelSettings({ personLimit: 0, textOutput: false, voiceOutput: false, piOn: false, customOn: true, baseOn: true, toolsOn: true, basePrompt: options.basePrompt(),
-        ...(data.profiles[entry.id] || options.defaults(entry)) }, entry) }))
+  const settingsFor = (data: ReturnType<typeof read>, entry: CatalogEntry): Profile => panelSettings({
+    personLimit: 0, textOutput: false, voiceOutput: false, piOn: false, customOn: true, baseOn: true, toolsOn: true,
+    basePrompt: options.basePrompt(), ...(data.profiles[entry.id] || options.defaults(entry)),
+    ...(entry.kind === 'web' ? { root: options.webRoot?.read() === true } : {}),
+  }, entry);
+  const describe = (data: ReturnType<typeof read>, entry: CatalogEntry) => ({
+    id: entry.id, label: entry.label, chatId: entry.chatId, chatIds: entry.chatIds || (entry.chatId ? [entry.chatId] : []),
+    kind: entry.kind || 'group', notice: options.notice?.(entry) || '', independent: !!data.profiles[entry.id],
+    ...(entry.kind === 'web' ? { rootAvailable: options.webRoot?.available === true } : {}),
+    ...(entry.kind === 'web' ? { revision: data.revision } : {}), settings: settingsFor(data, entry),
   });
-  const validate = async (input: any, entry: CatalogEntry): Promise<Profile> => {
+  const view = (data: ReturnType<typeof read>) => ({
+    addressingNames: addressingNames(), title: options.title, revision: data.revision,
+    profiles: [...entries(data).map(entry => describe(data, entry)), ...(options.web ? [options.web.describe()] : [])]
+  });
+  const validate = async (input: any, entry: CatalogEntry, resolved?: { levels: string[]; level: string }): Promise<Profile> => {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Invalid profile');
     const allowed = ['textOutput', 'voiceOutput', 'voicePreset', 'piOn', 'model', 'thinking', 'systemPrompt', 'character', 'customPrompt', 'customOn', 'basePrompt', 'baseOn', 'toolsOn', 'tail', 'tailOn',
       'memory', 'personLimit', 'memoryLimit', 'backgroundLimit', ...windows.map(([on]) => on), 'replyMode'];
@@ -98,7 +126,7 @@ export function createConversationProfiles(options: {
     if (entry.kind && entry.kind !== 'group' && input.backgroundLimit !== 0) throw Error('Private conversations have no group background');
     if (!modes.includes(input.replyMode)) throw Error('Invalid reply mode');
     if (!options.models().includes(input.model)) throw Error('Unknown model');
-    const metadata = await options.thinking(input.model);
+    const metadata = resolved || await options.thinking(input.model);
     if (!metadata.levels.includes(input.thinking)) throw Error('Unsupported thinking level');
     const profile = Object.fromEntries(allowed.map(key => [key, input[key]])) as Profile;
     if (explicit) profile.memory = windows.some(([on]) => input[on]); // Compatibility summary, not a fourth switch.
@@ -124,13 +152,92 @@ export function createConversationProfiles(options: {
     try {
       const model = String(req.query.model || '');
       if (!options.models().includes(model)) throw Error('Unknown model');
-      res.setHeader('Cache-Control', 'no-store'); res.json(await options.thinking(model));
+      res.setHeader('Cache-Control', 'no-store'); res.json(await (req.query.scope === 'web' && options.web ? options.web.thinking(model) : options.thinking(model)));
     } catch (error) { res.status(400).json({ error: (error as Error).message }); }
   });
   function publish(data: any) {
     fs.mkdirSync(options.directory,{recursive:true}); const tmp=file+'.'+crypto.randomUUID()+'.tmp';
-    try { fs.writeFileSync(tmp,JSON.stringify(data,null,2),{mode:0o640,flag:'wx'}); fs.chmodSync(tmp,0o640); fs.renameSync(tmp,file); }
+    const mode = options.legacyWeb ? 0o600 : 0o640;
+    try { fs.writeFileSync(tmp,JSON.stringify(data,null,2),{mode,flag:'wx'}); fs.chmodSync(tmp,mode); fs.renameSync(tmp,file); }
     finally { fs.rmSync(tmp,{force:true}); }
+  }
+  function roomRequest(req: any) {
+    const grant = options.room;
+    if (!grant || !plain(req) || req.peer !== grant.peer || !grant.users().includes(req.actor))
+      throw Error('CurveLab editor access required');
+    const web = req.window === 'curvelab';
+    if (web ? !grant.link : (!Number.isSafeInteger(req.message) || req.message <= 0)) throw Error('CurveLab editor access required');
+    if (req.action === 'link') {
+      if (web || !grant.link || !/^[a-f0-9]{32}$/.test(req.code) || Object.keys(req).length !== 5)
+        throw Error('Invalid CurveLab browser link');
+      return grant.link(req.actor, req.code);
+    }
+    const shape: Record<string,string[]> = {read:[], history:[], save:['revision','patch'], undo:['revision','change']};
+    if (typeof req.action!=='string' || !Object.hasOwn(shape,req.action)) throw Error('Invalid settings request');
+    const fields = ['peer','actor',web ? 'window' : 'message','action',...shape[req.action]];
+    if (Object.keys(req).length!==fields.length || !fields.every(k=>Object.hasOwn(req,k))) throw Error('Invalid settings request');
+    // Same event loop, revision and atomic publish used by the existing owner profile routes.
+    // Do not insert an await between reading the authoritative store and publishing it.
+    const data = read();
+    const entry = entries(data).find(e=>e.id==='curvelab' && e.chatId===grant.peer && (!e.kind || e.kind==='group'));
+    if (!entry || !data.profiles[entry.id]) throw Error('CurveLab must have an active independent profile');
+    const current = data.profiles[entry.id];
+    const history: RoomChange[] = data.curvelabHistory ?? [];
+    if (!Array.isArray(history)) throw Error('Invalid CurveLab history');
+    const last = history.at(-1);
+    if (req.action==='read') return {revision:data.revision,settings:own(current,roomFields),lastChange:last?.revision??null};
+    if (req.action==='history') return {revision:data.revision, changes:history.map(({revision,actor,at,keys,undo})=>({revision,actor,at,keys,undo}))};
+    if (req.revision!==data.revision) throw Error('Settings changed. Read the current profile before trying again.');
+    let patch = req.patch;
+    if (req.action==='undo') {
+      if (!last || req.change!==last.revision) throw Error('Only the latest CurveLab change can be undone');
+      if (last.keys.some(k=>!roomFields.includes(k) || (current[k]??null)!==last.after[k])) throw Error('The owner edited these fields after this change; refusing to overwrite');
+      patch = last.before;
+    }
+    if (!plain(patch) || Object.keys(patch).length===0 || Object.keys(patch).some(k=>!roomFields.includes(k))) throw Error('Only CurveLab behavior fields can be changed');
+    for (const [k,v] of Object.entries(patch)) {
+      if (v===null && req.action==='undo') continue; // Restore an absent legacy field.
+      if (k in roomText ? typeof v!=='string' || v.length>roomText[k as keyof typeof roomText]
+          : roomFlags.includes(k) ? typeof v!=='boolean'
+          : k==='replyMode' ? !modes.includes(v as string) || (v==='off' && req.action!=='undo')
+          : typeof v!=='number' || !Number.isInteger(v) || v<0 || v>500) throw Error('Invalid CurveLab field: '+k);
+    }
+    const next = {...current};
+    for (const [k,v] of Object.entries(patch)) { if (v===null) delete next[k]; else next[k]=v; }
+    if (req.action==='save' && windows.some(([on,count])=>Object.hasOwn(patch,on) || Object.hasOwn(patch,count))) {
+      for (const [on,count] of windows) next[on] ??= current.memory && ((current[count]??0)>0);
+      if (windows.some(([on,count])=>next[on] && !next[count])) throw Error('An enabled memory window must have a positive size');
+      next.memory = windows.some(([on])=>next[on]);
+    } else if (req.action==='save' && Object.hasOwn(patch,'memory') && windows.some(([on])=>current[on]!==undefined)) {
+      throw Error('Use the individual group memory switches');
+    }
+    const keys=roomFields.filter(k=>(current[k]??null)!==(next[k]??null));
+    if (!keys.length) return {changed:false,revision:data.revision};
+    const revision = data.revision+1;
+    const change: RoomChange = {revision, actor:req.actor, at:Date.now(), keys,
+      before:own(current,keys),after:own(next,keys),...(req.action==='undo'?{undo:req.change}:{})};
+    publish({...data,revision,profiles:{...data.profiles,[entry.id]:next},curvelabHistory:[...history,change].slice(-30)});
+    return {changed:true,revision,keys};
+  }
+  if (options.room) {
+    const socket = options.room.socket;
+    // The existing inspection runtime dir is setgid pi-nikita and not writable by the group.
+    // No HTTP route or owner session is granted to the bot.
+    fs.rmSync(socket,{force:true});
+    const server=net.createServer({allowHalfOpen:true}, s=>{
+      const chunks:Buffer[]=[]; let bytes=0;
+      s.setTimeout(3000,()=>s.destroy()); s.on('error',()=>s.destroy());
+      s.on('data',b=>{bytes+=b.length;if(bytes>96*1024)s.destroy();else chunks.push(b);});
+      s.on('end',()=>{
+        let answer;
+        try { answer=roomRequest(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+        catch(e) { answer={error:(e as Error).message.slice(0,200)}; }
+        s.end(JSON.stringify(answer)+'\n');
+      });
+    });
+    server.on('error',()=>console.error('CurveLab profile socket unavailable'));
+    server.listen(socket,()=>fs.chmodSync(socket,0o660));
+    server.unref();
   }
   if(options.bound) router.post('/binding', (req,res) => {
     try {
@@ -150,8 +257,46 @@ export function createConversationProfiles(options: {
       d.bindings={...(d.bindings||{}),[entry.id]:id}; d.revision++; publish(d); res.json(view(d));
     } catch(e) { res.status(400).json({error:(e as Error).message}); }
   });
+  function readWeb() {
+    const data = read();
+    const entry = entries(data).find(item => item.kind === 'web');
+    if (!entry || !options.legacyWeb) throw Error('Web profile not configured');
+    return { data, entry, ...describe(data, entry) };
+  }
+  async function webThinking(model: string) {
+    const { data } = readWeb();
+    const metadata = await options.thinking(model);
+    const saved = data.thinkingByModel?.[model];
+    return { ...metadata, level: metadata.levels.includes(saved) ? saved : metadata.level };
+  }
+  async function saveWeb(revision: number, patch: unknown, history?: 'reset' | 'restore', compatibility?: Record<string, unknown>, beforeCommit?: () => void) {
+    const { data, entry, settings } = readWeb();
+    if (revision !== data.revision) throw new ProfileConflict('Settings changed. Reload before saving.');
+    if (!plain(patch)) throw Error('Invalid profile');
+    const { root, memoryEpoch, memoryResetAt, ...fields } = settings;
+    const next = { ...fields, ...(patch as Partial<Profile>) };
+    if (!options.models().includes(next.model)) throw Error('Unknown model');
+    const metadata = await webThinking(next.model);
+    if (!next.thinking || (next.model !== settings.model && !Object.hasOwn(patch as object, 'thinking'))) next.thinking = metadata.level;
+    if (entry.kind === 'web' && ![100,200].includes(next.memoryLimit)) throw Error('Web memory limit must be 100 or 200');
+    const saved = await validate(next, entry, metadata);
+    if (revision !== read().revision) throw new ProfileConflict('Settings changed. Reload before saving.');
+    beforeCommit?.();
+    saved.memoryEpoch = history ? crypto.randomUUID() : memoryEpoch;
+    saved.memoryResetAt = history === 'reset' ? Date.now() : history === 'restore' ? 0 : memoryResetAt;
+    publish({ ...data, revision: revision + 1, profiles: { ...data.profiles, [entry.id]: saved },
+      compatibility: { ...data.compatibility, ...compatibility },
+      thinkingByModel: { ...data.thinkingByModel, [saved.model]: saved.thinking } });
+    return saved;
+  }
   router.post('/:id', async (req, res) => {
     try {
+      if (req.params.id === 'web' && options.web) {
+        if (req.body.action === 'root') options.web.setRoot(req, req.body.value);
+        else if (req.body.action === 'save') await options.web.save(req.body.revision, req.body.settings);
+        else throw Error('Use the Web chat history controls');
+        return res.json(view(read()));
+      }
       const entry = entries(read()).find(item => item.id === req.params.id);
       if (!entry) return res.status(404).json({ error: 'Unknown conversation' });
       let next: Profile | undefined;
@@ -191,7 +336,7 @@ export function createConversationProfiles(options: {
       const updated = { ...data, revision: data.revision + 1, profiles: { ...data.profiles, [entry.id]: next } };
       publish(updated);
       res.json(view(updated));
-    } catch (error) { res.status(400).json({ error: (error as Error).message }); }
+    } catch (error) { res.status(error instanceof ProfileConflict ? 409 : 400).json({ error: (error as Error).message }); }
   });
-  return router;
+  return Object.assign(router, { readWeb, saveWeb, webThinking });
 }

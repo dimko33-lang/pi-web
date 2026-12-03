@@ -1,0 +1,22 @@
+[Unit]
+Description=Nikita diary tool request
+
+[Service]
+ExecStart=/usr/bin/python3 -B /usr/local/lib/pi-nikita-notes/serve.py
+StandardInput=socket
+StandardOutput=null
+UMask=0077
+StateDirectory=nikita-notes
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_DAC_OVERRIDE CAP_CHOWN
+RuntimeMaxSec=305

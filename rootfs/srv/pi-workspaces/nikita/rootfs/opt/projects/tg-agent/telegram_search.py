@@ -16,11 +16,20 @@ async def search(client, origin, current_id, enabled, since, query, channel=None
     async def run():
         peer = origin
         handle = None
+        def in_scope(entity, peer):
+            return peer == origin or public(entity)
+
         async def joined():
-            return [d.entity async for d in client.iter_dialogs(limit=100) if isinstance(d.entity, (types.Chat, types.Channel)) and not any(getattr(d.entity,k,False) for k in ('left','deactivated','migrated_to','noforwards'))]
+            # Account membership alone does not grant this turn access to another private chat.
+            return [d.entity async for d in client.iter_dialogs(limit=100)
+                    if isinstance(d.entity, (types.Chat, types.Channel))
+                    and not any(getattr(d.entity,k,False) for k in ('left','deactivated','migrated_to','noforwards'))
+                    and in_scope(d.entity, utils.get_peer_id(d.entity))]
 
         async def collect(source, limit):
             pid = source if type(source) is int else utils.get_peer_id(source)
+            if not in_scope(source, pid):
+                raise ValueError('Search is limited to this conversation and public channels')
             same = pid == origin
             uname = getattr(source, 'username', None)
             rows = []

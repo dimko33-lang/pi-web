@@ -72,20 +72,28 @@ def check(d,schema,manifest):
         assert (units/('pi-web-'+broker+'-'+v['INSTANCE']+'.socket')).is_file()
     for reader in ('debri','lightcone'):assert (d/'opt/nikita-reader-ui'/(reader+'.css')).is_file()
     for shell in ('index.html','app.js','lc-index.html','lc-app.js'):assert (d/'var/lib/nikita-live-archive'/shell).is_file()
-    policy=json.loads((tg/'tool-policy.json').read_bytes()); assert {'web_search','web_read','lightcone_archive','debri_archive','science','edit_image','send_article'}<=set(policy['common']) and 'manage_access' in policy['owner'] and 'manage_access' not in policy['guest']
+    policy_path=Path('/usr/local/lib/pi-tools/policy.json')
+    policy=json.loads((d/policy_path.relative_to('/')).read_bytes())
+    assert {'web_search','lightcone_archive','debri_archive','science','edit_image','send_article'}<=set(policy['telegram_common'])
+    assert policy['public_browser']==['browser'] and policy['turn_artifact']==['deliver_file']
     import runpy,sys
+    from unittest.mock import patch
     sys.dont_write_bytecode=True
-    roles=runpy.run_path(str(tg/'tool_policy.py')); role=roles['role_for']; tools=roles['tools_for']; owner=int(v['OWNER_ID']); public=-int(v['PROJECT_PEER']); lc=-int(v['LC_PEER']); lab=-int(v['LAB_PEER']); debri=(-int(v['DEBRI_PEER']),-int(v['DEBRI_CHANNEL']))
+    read=Path.read_text
+    with patch.object(Path, 'read_text', lambda f, *a, **k: read(d/f.relative_to('/') if f==policy_path else f,*a,**k)):
+        roles=runpy.run_path(str(tg/'tool_policy.py'))
+    role=roles['role_for']; tools=roles['tools_for_grants']; grants=roles['telegram_role_grants']; owner=int(v['OWNER_ID']); public=-int(v['PROJECT_PEER']); lc=-int(v['LC_PEER']); lab=-int(v['LAB_PEER']); debri=(-int(v['DEBRI_PEER']),-int(v['DEBRI_CHANNEL']))
     for uid,channel,actor,expected in [(owner,False,owner,'owner'),(owner+99,False,owner+99,'guest'),(-public,True,owner,'channel_owner'),(-public,True,owner+99,'channel'),(-lab,True,owner,'public_research'),(-lc,True,owner,'lightcone')]:
         assert role(uid,channel,actor,owner,public,lc,debri,lab)==expected
-        assert ('manage_access' in tools(expected)) == (expected=='owner')
-    assert 'chat_ideas' not in tools('guest') and 'telegram_react' not in tools('guest')
-    assert 'telegram_react' in tools('guest',telegram_message=True)
-    assert 'chat_ideas' in tools('guest',telegram_group=True)
+        assert ('manage_access' in tools(*grants(expected))) == (expected=='owner')
+    assert not {'chat_ideas','telegram_react'} & tools('telegram_common', *grants('guest'))
+    assert 'telegram_react' in tools('telegram_message')
+    assert 'chat_ideas' in tools('telegram_pin')
     dim=runpy.run_path(str(d/'usr/local/lib/pi-telegram/engine/tool_policy.py'))
     assert 'chat_ideas' not in dim['tools_for']('guest') and 'telegram_react' not in dim['tools_for']('guest')
-    addr=runpy.run_path(str(tg/'circle_command.py')); assert [addr['name_format'](x) for x in ('Никита, привет','Ника, привет','Ники, привет')]==['profile','voice','circle']
-    assert addr['circle_request'](peer=lc,demo_peers=(public,),text='/circle Hi',incoming=True,is_group=True) is None
+    # Name-addressing uses Telethon and is exercised with the installed pinned venv.
+    circle=runpy.run_path(str(tg/'circle_command.py'))
+    assert circle['circle_request'](peer=lc,demo_peers=(public,),text='/circle Hi',incoming=True,is_group=True) is None
     import io,wave
     worker=runpy.run_path(str(d/'etc/pi-web-speech'/v['INSTANCE']/'worker.py'))
     for preset in ('gacrux','gacrux-poem','charon-elder'):

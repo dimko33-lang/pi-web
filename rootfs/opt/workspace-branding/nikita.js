@@ -46,8 +46,10 @@ function readerTools(order) {
  const mount=()=>{
   const q=s=>document.querySelector(s), panel='https://@@PANEL_HOST@@', chat=!!q('#chatMsgs'), profiles=q('#profile-tabs'), salon=q('.salon-nav');
   if((!chat&&!profiles&&!salon)||q('#nika-global'))return;
-  const items=[['nikita',''],['Pi Web','piwep'],['CurveLab','curvelab'],['ARRI','arri'],['LightCone','lightcone'],['Soul Lake','lake'],['My Simeiz','moisimeiz'],['Salon Niki','salon_nikita'],['My DM','owner_dm'],['Other DMs','guest_dm'],['@@PERSONAL_DM_LABEL@@','individual'],['Notes','notes'],['LC','lc'],['DB','db']];
+  const items=[['nikita',''],['Pi Web','piwep'],['CurveLab','curvelab'],['ARRI','arri'],['LightCone','lightcone'],['Soul Lake','lake'],['My Simeiz','moisimeiz'],['Salon Niki','salon_nikita'],['My DM','owner_dm'],['Other DMs','guest_dm'],['Alexey Belykh','individual'],['Notes','notes'],['LC','lc'],['DB','db']];
   if(profiles && (new URLSearchParams(location.search).get('account')||'nikita')==='nikita')items.splice(items.findIndex(([,id])=>id==='notes'),0,['@@SECOND_DM_LABEL@@','individual_2']);
+  // Mirror the Web profile only when the authenticated editor exposes its native tab.
+  if(profiles)items.splice(items.findIndex(([,id])=>id==='piwep')+1,0,['Web','web']);
   const root=document.documentElement,bar=document.createElement('div'),nav=document.createElement('nav'),actions=document.createElement('div'),toggle=document.createElement('a');
   bar.id='nika-global'; nav.ariaLabel='Navigation'; actions.className='nika-actions';if(!chat)bar.append(nav);bar.append(actions);bar.classList.toggle('corner-only',chat);actions.append(toggle);document.body.prepend(bar);
   const style=document.createElement('style');style.textContent=`
@@ -68,8 +70,8 @@ function readerTools(order) {
   // Only the Salon shell owns in-place history navigation. Profile tabs are settings controls.
   const historyLink=(label,id)=>profiles && id && !['notes','lc','db'].includes(id) ? Array.from(profiles.querySelectorAll('a.nav-button')).find(a=>a.textContent.trim().toLowerCase()===label.toLowerCase()) : salon&&location.pathname.startsWith('/nikita/')&&id?original(label):null;
   if(!chat)new ResizeObserver(()=>root.style.setProperty('--nika-nav-height',bar.offsetHeight+'px')).observe(bar);
-  const links=(chat?[]:items).map(([label,id])=>{const a=document.createElement('a');a.textContent=label;a.referrerPolicy='no-referrer';a.href=fallback(id);if(nav.childElementCount)nav.append(' ');nav.append(a);a.onclick=e=>{const orig=historyLink(label,id);if(orig&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey){e.preventDefault();orig.click();}};return a;});
-  function sync(){if(chat)return;items.forEach(([label,id],i)=>{const orig=historyLink(label,id),a=links[i];a.href=profiles&&!id?(q('#salon-link')?.href||panel+'/go/hub').replace(/([?&]chat=)dm_[0-9]+(?=&|$)/,'$1individual'):orig?.href||fallback(id);const active=profiles?(!id||orig?.hasAttribute('aria-current')):original(label)?.hasAttribute('aria-current');if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});}
+  const links=(chat?[]:items).map(([label,id])=>{const a=document.createElement('a');a.textContent=label;a.referrerPolicy='no-referrer';a.href=fallback(id);if(id==='web')a.hidden=true;if(nav.childElementCount)nav.append(' ');nav.append(a);a.onclick=e=>{const orig=historyLink(label,id);if(orig&&!e.metaKey&&!e.ctrlKey&&!e.shiftKey&&!e.altKey){e.preventDefault();orig.click();}};return a;});
+  function sync(){if(chat)return;items.forEach(([label,id],i)=>{const orig=historyLink(label,id),a=links[i];if(id==='web')a.hidden=!orig;a.href=profiles&&!id?(q('#salon-link')?.href||panel+'/go/hub').replace(/([?&]chat=)dm_[0-9]+(?=&|$)/,'$1individual'):orig?.href||fallback(id);const active=profiles?(!id||orig?.hasAttribute('aria-current')):original(label)?.hasAttribute('aria-current');if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});}
   if(source)new MutationObserver(sync).observe(source,{subtree:true,childList:true,attributes:true,attributeFilter:['href','aria-current']});sync();toggle.textContent=chat?'nikita':'Chat';toggle.href=chat?panel+'/profiles':panel+'/';toggle.referrerPolicy='no-referrer';
   root.dataset.theme='dark';if(chat){root.classList.add('dark');root.classList.remove('pre-light');root.style.background='#16191e';}if(window.frameElement && parent.piScreenHost)parent.piScreenHost.connect(window);
  };if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else mount();

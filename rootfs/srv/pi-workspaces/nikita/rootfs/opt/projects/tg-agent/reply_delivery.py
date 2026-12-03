@@ -1,13 +1,67 @@
 """Shared Telegram final/tool delivery; no provider or prompt dependencies."""
-from rich_replies import article_parts, send_article_reply, _math_markdown
+import asyncio
+from contextlib import asynccontextmanager
+import logging
 import re
-from telethon.tl.types import MessageEntityBlockquote
+from telethon import errors, functions
+from telethon.tl.types import MessageEntityBlockquote, SendMessageCancelAction, SendMessageTypingAction
+from rich_replies import article_parts, send_article_reply, _math_markdown
 from telegram_blocks import message_parts, verify_blocks, units, _clip_entities
 
 
 # A character threshold, not a promise about a client's viewport height.
 PROSE_COLLAPSE_UNITS = 1800
 PROSE_PREVIEW_CHARS = 500
+log = logging.getLogger('nikita')
+
+
+@asynccontextmanager
+async def keep_typing(client, peer, source_id):
+    """Refresh Telegram's native action for the lifetime of the Pi await, not its output deltas."""
+    sequence = 0
+    clock = asyncio.get_running_loop().time
+
+    async def send(action):
+        nonlocal sequence
+        sequence += 1
+        kind = 'typing' if isinstance(action, SendMessageTypingAction) else 'cancel'
+        key = (peer, source_id, sequence, kind)
+        started = clock()
+        log.info('SetTyping chat=%s source_id=%s seq=%s action=%s state=attempt', *key)
+        try:
+            request = functions.messages.SetTypingRequest(peer, action)
+            result = await asyncio.wait_for(client(request), 2)
+        except (OSError, TimeoutError, errors.RPCError, asyncio.CancelledError) as exc:
+            log.info('SetTyping chat=%s source_id=%s seq=%s action=%s state=failed reason=%s latency_ms=%s',
+                     *key, type(exc).__name__, round((clock() - started) * 1000))
+            raise
+        log.info('SetTyping chat=%s source_id=%s seq=%s action=%s state=%s latency_ms=%s',
+                 *key, 'ack' if result is True else 'unconfirmed', round((clock() - started) * 1000))
+
+    async def refresh():
+        while True:
+            started = clock()
+            try:
+                await send(SendMessageTypingAction())
+                delay = max(0, 4 - (clock() - started))
+            except errors.FloodWaitError as exc:
+                delay = max(4, exc.seconds)
+            except (OSError, TimeoutError, errors.ServerError):
+                delay = 2  # A missed renewal must not end the indicator task.
+            except errors.RPCError:
+                return  # Non-transient Telegram denial; do not retry an invalid action.
+            await asyncio.sleep(delay)
+
+    task = asyncio.create_task(refresh())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        try:
+            await send(SendMessageCancelAction())
+        except (OSError, TimeoutError, errors.RPCError):
+            pass  # The typing action expires on its own if Telegram is unreachable.
 
 
 def prose_parts(text):
@@ -91,8 +145,7 @@ async def deliver_reply(client, chat_id, source_id, text, *, force_article=False
         try:
             public_url = await publish(chat_id, source_id, text)
         except Exception:
-            import logging
-            logging.getLogger(__name__).exception('Public site unavailable; retaining complete in-chat answer')
+            log.exception('Public site unavailable; retaining complete in-chat answer')
         else:
             try:
                 sent = await client.send_message(chat_id, link_message(text, public_url),

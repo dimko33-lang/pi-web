@@ -7,7 +7,7 @@ parts=[('worktree',(a.worktree/'README.md').read_bytes())];
 if a.commit:parts.append(('candidate commit',git('show',a.commit+':README.md')))
 if a.archive:
  with tarfile.open(a.archive) as t:
-  ms=[m for m in t if re.fullmatch(r'pi-web-v[0-9]+\.[0-9]+\.[0-9]+/README\.md',m.name) and m.isfile()];assert len(ms)==1,'Missing or ambiguous package README';parts.append(('release archive',t.extractfile(ms[0]).read()))
+  ms=[m for m in t if re.fullmatch(r'pi-web-v[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?/README\.md',m.name) and m.isfile()];assert len(ms)==1,'Missing or ambiguous package README';parts.append(('release archive',t.extractfile(ms[0]).read()))
 for name,data in parts:
  if not data.startswith(prefix):raise SystemExit('Release blocked: '+name+' changes the upstream author preface')
 print('PASS exact README preface including separator, upstream='+sha+' sha256='+hashlib.sha256(prefix).hexdigest()+' checked='+','.join(n for n,_ in parts))

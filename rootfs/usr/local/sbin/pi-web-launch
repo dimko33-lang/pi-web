@@ -8,7 +8,10 @@ HOME = BASE / 'rootfs/root'
 STATE = pathlib.Path('/var/lib/pi-browser-admin/state.json')
 
 def enabled():
-    return json.loads(STATE.read_text()).get('root') is True
+    try:
+        return json.loads(STATE.read_text()).get('webProfileRoot') is True
+    except FileNotFoundError:
+        return False
 
 def main():
     if os.geteuid() != 0 or os.environ.get('SUDO_UID') != str(USER.pw_uid):
@@ -22,7 +25,8 @@ def main():
     if action in ('status', 'enable', 'disable'):
         if action != 'status':
             tmp = STATE.with_suffix('.tmp')
-            tmp.write_text(json.dumps({'root': action == 'enable'}))
+            previous = json.loads(STATE.read_text()) if STATE.exists() else {}
+            tmp.write_text(json.dumps({**previous, 'webProfileRoot': action == 'enable'}))
             tmp.chmod(0o600)
             tmp.replace(STATE)
         print(json.dumps({'root': enabled()}))
@@ -112,6 +116,8 @@ def main():
                 '--ro-bind-try','/run/nikita-web/worker.sock','/run/nikita-web/worker.sock',
                 '--dev','/dev','--proc','/proc',
                 '--clearenv']
+    if env.pop('PI_NIKITA_NOTES_ENABLED', '') == '1':
+        options += ['--ro-bind-try','/run/nikita-notes.sock','/run/nikita-notes.sock']
     for k,v in env.items(): options += ['--setenv',k,v]
     options += ['/usr/bin/setpriv','--reuid',str(USER.pw_uid),'--regid',str(USER.pw_gid),
                 '--init-groups','--no-new-privs','--bounding-set=-all','--',command,*args]

@@ -1,0 +1,16 @@
+{
+  "telegram_common": ["telegram_search", "web_search", "lightcone_archive", "debri_archive", "science", "image_quota", "generate_image", "edit_image", "adjust_image", "send_article"],
+  "telegram_workspace": ["workspace"],
+  "telegram_message": ["telegram_react"],
+  "telegram_pin": ["chat_ideas"],
+  "telegram_avatar": ["telegram_avatar"],
+  "telegram_reader": ["telegram_read", "telegram_recall"],
+  "telegram_operator": ["telegram_read", "telegram_draft", "telegram_send"],
+  "telegram_access_admin": ["manage_access"],
+  "nikita_workshop": ["nikita_command"],
+  "nikita_diary": ["nikita_notes"],
+  "curvelab_editor": ["curvelab_command", "curvelab_profile"],
+  "public_browser": ["browser"],
+  "turn_artifact": ["deliver_file"],
+  "local_workspace": ["read", "bash", "edit", "write"]
+}

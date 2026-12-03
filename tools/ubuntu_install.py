@@ -2,12 +2,14 @@
 """Install the reference deployment on an EMPTY Ubuntu 24.04 x86_64 VPS, as root."""
 import argparse, fcntl, grp, hashlib, http.client, json, os, platform, pwd, re, shutil, socket, sqlite3, subprocess, sys, tempfile, time
 from pathlib import Path as P
-from install_config import APP,B,DATA,META,RELEASE,STATE,TG,catalog,domain_name,new_instance,seeds
+from install_config import APP,B,DATA,META,RELEASE,STATE,TG,VERSION,catalog,domain_name,new_instance,seeds
 from prepare import REPO,bindings,load,stage,verify
 from pack_release import selected
 
-VERSION='0.16.1'; S=P(STATE); CL='/srv/nikita-projects/curvelab'; MOUNT='srv-nikita\\x2dprojects-curvelab.mount'; NODE='v22.23.4'; ENV={**os.environ,'PATH':'/opt/node22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','DEBIAN_FRONTEND':'noninteractive','PIP_DISABLE_PIP_VERSION_CHECK':'1','npm_config_update_notifier':'false'}
+S=P(STATE); CL='/srv/nikita-projects/curvelab'; ROOM='/srv/nikita-projects/nikita'; NODE='v22.23.4'; ENV={**os.environ,'PATH':'/opt/node22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','DEBIAN_FRONTEND':'noninteractive','PIP_DISABLE_PIP_VERSION_CHECK':'1','npm_config_update_notifier':'false'}
 DEFER={'tg-agent.service','nikita-salon-history.timer','nikita-salon-piwep.timer'}
+PREVIEW_LIB='/usr/local/lib/pi-curvelab'
+SHARED_LIB='/usr/local/lib/pi-tools'
 
 def run(*argv,env=None,cwd=None,out=False):
     return subprocess.run([str(i) for i in argv],env=env or ENV,cwd=cwd,check=True,stdout=subprocess.PIPE if out else None,text=True).stdout
@@ -39,7 +41,7 @@ def preflight():
         return
     if len(os.sched_getaffinity(0))<2:raise ValueError('At least two CPUs required for the application sandbox')
     if shutil.disk_usage('/').free<18*1024**3:raise ValueError('At least 18 GiB free on the root volume required')
-    reserved=[RELEASE,CL,'/srv/pi-workspaces','/srv/nikita-projects','/root/PiWebRuntime','/etc/nginx','/etc/letsencrypt','/etc/pi-web-instance','/usr/local/bin/node','/usr/local/bin/pi','/var/lib/docker','/etc/curvelab-editor.env']
+    reserved=[RELEASE,CL,PREVIEW_LIB,SHARED_LIB,'/srv/pi-workspaces','/srv/nikita-projects','/root/PiWebRuntime','/etc/nginx','/etc/letsencrypt','/etc/pi-web-instance','/usr/local/bin/node','/usr/local/bin/pi','/var/lib/docker','/etc/curvelab-editor.env']
     manifest=load(META/'source.json');reserved += ['/'+k.split('/')[0]+'/'+k.split('/')[1] for k in manifest['files'] if k.startswith('opt/') and '@@' not in k];reserved+=['/opt/node22','/opt/nikita-web-venv','/opt/nikita-web-browsers','/opt/pi-browsers'];reserved+=['/'+k for k in (*manifest['files'],*manifest['links']) if '@@' not in k]
     reserved += ['/var/lib/pi-telegram-accounts','/usr/local/lib/pi-telegram','/usr/local/lib/pi-owner-auth','/var/lib/curvelab-sandbox','/var/lib/pi-browser-admin','/var/lib/nikita-home-save','/etc/pi-web-speech','/opt/nikita-circle-reserve','/etc/curvelab-route','/var/lib/nikita-publications','/var/lib/nikita-salon-history','/var/lib/nikita-salon-piwep','/var/lib/nikita-science','/var/lib/nikita-image']
     reserved += [str(p) for pattern in ('/opt/pi-web-*','/var/lib/nikita-*','/var/www/pi-web-*','/home/*/PiWebRuntime','/etc/systemd/system/*nikita*','/etc/systemd/system/pi-web-*') for p in P('/').glob(pattern[1:])]
@@ -54,7 +56,7 @@ def preflight():
 
 def packages():
     run('systemctl','mask','--runtime','nginx.service')
-    run('apt-get','-o','DPkg::Lock::Timeout=120','update');run('apt-get','-o','DPkg::Lock::Timeout=120','install','-y','nginx','certbot','docker.io','python3-venv','rsync','acl','sudo','bubblewrap','polkitd','e2fsprogs','ca-certificates','curl','openssl','iproute2','build-essential','python3-dev','libvulkan1','git','xz-utils');run('systemctl','unmask','--runtime','nginx.service');run('systemctl','disable','--now','nginx');run('systemctl','enable','--now','docker')
+    run('apt-get','-o','DPkg::Lock::Timeout=120','update');run('apt-get','-o','DPkg::Lock::Timeout=120','install','-y','nginx','certbot','docker.io','python3-venv','rsync','acl','sudo','bubblewrap','polkitd','e2fsprogs','ca-certificates','curl','openssl','iproute2','nftables','build-essential','python3-dev','libvulkan1','git','xz-utils');run('systemctl','unmask','--runtime','nginx.service');run('systemctl','disable','--now','nginx');run('systemctl','enable','--now','docker')
 
 def accounts():
     if not any(g.gr_name=='pi-tools' for g in grp.getgrall()):run('groupadd','--system','pi-tools')
@@ -65,13 +67,22 @@ def accounts():
     run('usermod','-a','-G','pi-tools','pi-nikita')
 
 def volume():
-    image=directory('/var/lib/curvelab-sandbox',0o700)/'project.ext4';directory(CL,0o700)
-    if not image.exists():
-        temp=image.with_suffix('.new');temp.unlink(missing_ok=True)
-        with temp.open('xb') as f:f.truncate(3*1024**3)
-        run('mkfs.ext4','-q','-F',temp);temp.replace(image)
-    write('/etc/systemd/system/'+MOUNT,(REPO/'rootfs/etc/systemd/system'/MOUNT).read_bytes(),0o644);run('systemctl','daemon-reload');run('systemctl','enable','--now',MOUNT)
-    if not os.path.ismount(CL):raise ValueError('Project workspace mount failed')
+    for root, disk, size in ((CL,'/var/lib/curvelab-sandbox',3072),(ROOM,'/var/lib/nikita-self-dev',384)):
+        image=directory(disk,0o700)/'project.ext4'
+        directory(root,0o700 if root==CL else 0o755)
+        if not image.exists():
+            temp=image.with_suffix('.new');temp.unlink(missing_ok=True)
+            if root==ROOM:
+                run('fallocate','-l',str(size)+'M',temp);temp.chmod(0o600)
+                run('mkfs.ext4','-q','-m','0','-F',temp)
+            else:
+                with temp.open('xb') as f:f.truncate(size*1024**2)
+                run('mkfs.ext4','-q','-F',temp)
+            temp.replace(image)
+        mount=run('systemd-escape','--path','--suffix=mount',root,out=True).strip()
+        write('/etc/systemd/system/'+mount,(REPO/'rootfs/etc/systemd/system'/mount).read_bytes(),0o644)
+        run('systemctl','daemon-reload');run('systemctl','enable','--now',mount)
+        if not os.path.ismount(root):raise ValueError('Project workspace mount failed: '+root)
 
 def principal(name,info):
     if info['user'] and info['group']:return info
@@ -84,7 +95,8 @@ def copy_payload(v):
         tree=P(t)/'tree';stage(mf,v,tree)
         for n,info in sorted(acl['dirs'].items(),key=lambda p:p[0].count('/')):
             info=principal(n,info);p=P('/')/sub(n,v)
-            if not p.exists():directory(p,int(info['mode'],8),info['user'],info['group'])
+            # Shared code must remain traversable by both services, even on a resumed install.
+            if str(p) in (PREVIEW_LIB,SHARED_LIB) or not p.exists():directory(p,int(info['mode'],8),info['user'],info['group'])
         for n,item in mf['files'].items():
             dest=P('/')/sub(n,v);info=principal(n,acl['files'][n]);data=(tree/sub(n,v)).read_bytes()
             if ((n.endswith('/46-arri-site.conf') and v['ARRI_PEER']=='0') or (n.endswith('/47-pi-web-site.conf') and v['PROJECT_PEER']=='0')):data=b'[Service]\n# No publishing mount without an explicitly bound group.\n'
@@ -116,7 +128,7 @@ def init_state(cfg):
     for n in ('var/lib/nikita-publications','var/lib/nikita-salon-history','var/lib/nikita-salon-piwep','var/lib/nikita-live-archive/messages','var/www/pi-web-public','srv/nikita-projects/arri/public'):directory('/'+n,0o755,'pi-nikita','pi-nikita')
     for k in ('ARRI_PEER','PROJECT_PEER'):
         if cfg['bindings'][k]:directory(TG+'/workspaces/'+cfg['bindings'][k]+'/site',0o700,'pi-nikita','pi-nikita')
-    run('systemd-tmpfiles','--create','/etc/tmpfiles.d/nikita-owner-json.conf','/etc/tmpfiles.d/pi-tg-panel-dim.conf')
+    run('systemd-tmpfiles','--create','/etc/tmpfiles.d/nikita-owner-json.conf','/etc/tmpfiles.d/pi-tg-panel-dim.conf','/etc/tmpfiles.d/pi-curvelab-web.conf')
     dim='/var/lib/pi-telegram-accounts/dim';du='pi-tg-dim';ds=dim+'/state';dp=dim+'/panel';common=P('/usr/local/lib/pi-telegram');engine=common/'engine'
     for p in ['/var/lib/pi-telegram-accounts',dim,dp]:directory(p,0o711)
     for p in [ds,ds+'/home',ds+'/home/.pi',ds+'/home/.pi/agent',ds+'/users',ds+'/workspaces']:directory(p,0o700,du,du)
@@ -144,6 +156,21 @@ def init_state(cfg):
     run('setfacl','-m','u:pi-nikita:r--,u:pi-tg-dim:r--','/etc/pi-web-instance/telegram-accounts.json');run('setfacl','-m','u:pi-browser:r--',dp+'/working-rules.md');run('setfacl','-m','d:u::rwx,d:g::r-x,d:o::---',dp+'/data')
     run('visudo','-cf','/etc/sudoers.d/pi-browser-launch')
 
+def check_preview_extensions(cli):
+    # Use the real Pi loader under the service UIDs, with no creds, state, or network.
+    with tempfile.TemporaryDirectory(prefix='pi-preview-check-',dir='/tmp') as tmp:
+        P(tmp).chmod(0o711)
+        for user,extension in [('pi-nikita',TG+'/agent_tools.ts'),('pi-browser',SHARED_LIB+'/host.ts')]:
+            home=directory(P(tmp)/user,0o700,user,user)
+            result=subprocess.run(['unshare','--net','--','setpriv','--reuid',user,'--regid',user,'--clear-groups',
+                str(cli),'--no-extensions','--no-context-files','--no-mcp','--no-approve','--no-session','--extension',extension,'--help'],
+                env={'PATH':ENV['PATH'],'HOME':str(home),'PI_CODING_AGENT_DIR':str(home/'.pi/agent')},cwd=home,
+                capture_output=True,text=True,timeout=25)
+            # Pi can print a failed extension load and still exit zero in help mode.
+            if result.returncode or 'Error:' in result.stderr or '--no-session' not in result.stdout:
+                raise RuntimeError('Pi extension failed to load as '+user+': '+result.stderr.strip())
+            print('Pi preview extension loaded as '+user+' (offline).',flush=True)
+
 def runtimes(v):
     archive=S/'node.tar.gz';run('curl','-fsSL','--retry','3','https://nodejs.org/dist/'+NODE+'/node-'+NODE+'-linux-x64.tar.gz','-o',archive)
     if hashlib.sha256(archive.read_bytes()).hexdigest()!='b8492284c76a54baf58d61668dd0e41ee0fc98adabf9503d30f05d08f55b4406':raise ValueError('Node checksum mismatch')
@@ -152,6 +179,7 @@ def runtimes(v):
         run('npm','ci','--no-audit','--no-fund','--ignore-scripts',cwd=p)
     cli='/opt/pi-web-runtime/node_modules/.bin/pi'
     if run(cli,'--version',out=True).strip()!=load(META/'platform.json')['pi']:raise ValueError('Installed Pi version differs from the release pin')
+    check_preview_extensions(cli)
     p=P('/usr/local/bin/pi')
     if not p.exists():p.symlink_to(cli)
     run('node','node_modules/playwright-core/cli.js','install','--with-deps','chromium',cwd=APP,env={**ENV,'PLAYWRIGHT_BROWSERS_PATH':'/opt/pi-browsers'})
@@ -173,6 +201,49 @@ def runtimes(v):
         if h.hexdigest()!=meta['sha256']:raise ValueError('Installed binary mismatch: '+str(path))
     science='pi-web-science:'+VERSION;run('docker','build','-t',science,'/opt/nikita-science');write('/opt/nikita-science/image-id',run('docker','image','inspect','--format','{{.Id}}',science,out=True),0o644)
     run('docker','build','-t','curvelab-project-runtime:stage','/opt/curvelab-runner-runtime');run('systemctl','daemon-reload')
+
+def init_workshop():
+    root=P(ROOM)
+    if not os.path.ismount(root):raise ValueError('Room workspace mount missing')
+    libs=root/'test-libs'
+    if not libs.exists():
+        site=P(TG)/'venv/lib/python3.12/site-packages'
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            dest=directory(P(tmp)/'test-libs')
+            for n in ('telethon','telethon-1.45.0.dist-info','pyaes','pyasn1','rsa','python_socks','socks.py','sockshandler.py'):
+                src=site/n
+                if src.is_dir():shutil.copytree(src,dest/n,ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
+                else:shutil.copy2(src,dest/n)
+            run('chmod','-R','a+rX,go-w',dest);dest.rename(libs)
+    work=root/'work'
+    if work.exists():
+        if not (work/'.git').is_dir():raise ValueError('Existing Room files preserved; missing workshop Git metadata')
+        return
+    manifest,schema=verify(); neutral=bindings(schema,new_instance('room.invalid')['bindings'])
+    # Render only software, never the active Telegram checkout or its host bindings.
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        P(tmp).chmod(0o711)
+        dest=directory(P(tmp)/'work',0o755,'1000','1000')
+        prefix=TG[1:]+'/'
+        for name in manifest['files']:
+            if not name.startswith(prefix):continue
+            rel=name[len(prefix):]
+            if rel=='config.py':continue
+            file=dest/rel
+            if file.parent!=dest:directory(file.parent,0o755,'1000','1000')
+            write(file,sub((REPO/'rootfs'/name).read_text(),neutral),0o644,'1000','1000')
+        for name,body in {
+            'config.py':'# Offline imports only; not a Telegram enrollment.\nAPI_ID = 12345\nAPI_HASH = "0" * 32\nSESSION = "/tmp/offline-fixture"\n',
+            '.gitignore':'__pycache__/\n*.py[cod]\nnode_modules/\n*.log\n.venv/\n',
+            'working-rules.md':'', 'character.md':'',
+            'DEVELOPMENT.md':'# Nikita working copy\n\nEdit and test here, commit locally, and use git revert to roll back. The two instruction drafts do not affect production. Use the offline fixture and do not connect to Telegram or include private data. There is no remote or publish step.\n',
+        }.items():write(dest/name,body,0o644,'1000','1000')
+        git=('setpriv','--reuid=1000','--regid=1000','--clear-groups','git','-C',dest,'-c','core.hooksPath=/dev/null')
+        env={**ENV,'HOME':'/nonexistent','GIT_CONFIG_NOSYSTEM':'1'}
+        run(*git,'init','-q','-b','nikita/work',env=env)
+        run(*git,'config','user.name','Nikita',env=env);run(*git,'config','user.email','nikita@local.invalid',env=env)
+        run(*git,'add','.',env=env);run(*git,'commit','-qm','Snapshot of Nikita working sources',env=env)
+        dest.rename(work)
 
 def certificates(v):
     names=sorted({v[k] for k in ('PANEL_HOST','SITE_HOST','SITE_WWW','PUBLIC_HOST','EDITOR_HOST','EDITOR_WWW','ARRI_HOST')});cert=P('/etc/letsencrypt/live/pi-web-instance');tls=os.environ.get('PI_WEB_TLS','acme')
@@ -207,9 +278,12 @@ def health(cfg,https):
         time.sleep(1)
     else:raise RuntimeError('Panel did not present its expected authentication boundary: '+status)
     entry=http.client.HTTPConnection('127.0.0.1',5690,timeout=10);entry.request('GET','/?key='+cfg['entryKey']);r=entry.getresponse();cookies=r.headers.get_all('set-cookie') or [];assert r.status==303 and any(c.startswith('cl_sid=') for c in cookies),'Entry login failed';entry.close()
-    conn=http.client.HTTPConnection('127.0.0.1',5670,timeout=5);conn.request('GET','/api/conversation-profiles',headers={'Cookie':cookies[0].split(';')[0]});r=conn.getresponse();assert r.status==200 and len(json.load(r)['profiles'])==len(catalog(cfg)),'Profile catalog unavailable';conn.close()
+    conn=http.client.HTTPConnection('127.0.0.1',5670,timeout=5);conn.request('GET','/api/conversation-profiles',headers={'Cookie':cookies[0].split(';')[0]});r=conn.getresponse()
+    assert r.status==200 and [row['id'] for row in json.load(r)['profiles']]==[row['id'] for row in catalog(cfg)]+['web'],'Profile catalog unavailable'
+    conn.close()
 
 def activate(cfg,v):
+    init_workshop()
     enabled=[sub(n,v) for n,state in load(META/'platform.json')['unitStates'].items() if state=='enabled' and n not in DEFER]
     run('systemctl','daemon-reload');run('systemctl','enable','--now',*enabled);health(cfg,False);run('systemctl','enable','--now','nginx');health(cfg,True)
     for n in enabled:run('systemctl','is-active','--quiet',n)

@@ -1,4 +1,4 @@
-import { accounts, selected, label, accountSwitches, refreshOpenAIAccount } from './account-nav.js?v=2';
+import { accounts, selected, label, accountSwitches, refreshOpenAIAccount } from './account-nav.js?v=3';
 import { createProfilePicker } from './profile-picker.js?v=2';
 import { initFullscreenControl } from './fullscreen-control.js?v=1';
 
@@ -18,7 +18,9 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
   let list, account, prefix, endpoint;
   const fields = ['textOutput', 'voiceOutput', 'piOn', 'model', 'thinking', 'replyMode', 'systemPrompt', 'character', 'customPrompt', 'customOn', 'basePrompt', 'baseOn', 'toolsOn',
     'tail', 'tailOn', 'personLimit', 'memoryLimit', 'backgroundLimit'];
-  const profileFields = editor => fields.concat(editor.item.kind === 'group' ? ['personOn', 'groupOn', 'backgroundOn'] : ['memory'], editor.item.kind === 'private' ? ['voicePreset'] : []);
+  const webFields = ['piOn','model','thinking','systemPrompt','character','customPrompt','customOn','basePrompt','baseOn','toolsOn','tail','tailOn','memory','memoryLimit'];
+  const profileFields = editor => editor.item.kind === 'web' ? webFields : fields.concat(editor.item.kind === 'group' ? ['personOn', 'groupOn', 'backgroundOn'] : ['memory'], editor.item.kind === 'private' ? ['voicePreset'] : []);
+  const fingerprintOf = item => JSON.stringify(item.settings, (key, value) => key === 'root' ? undefined : value);
   const status = document.querySelector('#status');
   const editors = new Map();
   const metadataCache = new Map();
@@ -36,14 +38,17 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
   const message = (element, text, error = false) => {
     element.textContent = text; element.classList.toggle('error', error);
   };
-  const metadataFor = model => {
-    if (!metadataCache.has(model)) {
-      metadataCache.set(model, request(endpoint + '/thinking?model=' + encodeURIComponent(model))
-        .catch(error => { metadataCache.delete(model); throw error; }));
+  const metadataFor = (editor, model) => {
+    const web = editor.item.kind === 'web';
+    const url = endpoint + '/thinking?' + new URLSearchParams({ model, ...(web ? {scope:'web'} : {}) });
+    if (web) return request(url);
+    if (!metadataCache.has(url)) {
+      metadataCache.set(url, request(url).catch(error => { metadataCache.delete(url); throw error; }));
     }
-    return metadataCache.get(model);
+    return metadataCache.get(url);
   };
   const updateReplyHint = editor => {
+    if (editor.item.kind === 'web') return;
     const mode = editor.form.elements.replyMode.value;
     const privateConversation = editor.item.kind === 'private' || editor.item.kind === 'private_default';
     let text;
@@ -66,14 +71,15 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
   }));
   const selectProfile = (id, push = false) => {
     if (id === 'individual_2') id = [...editors.values()].find(editor => editor.item.kind === 'private' && editor.item.label === '@@SECOND_DM_LABEL@@')?.item.id;
-    if (id === 'individual') id = [...editors.values()].find(editor => editor.item.label === '@@PERSONAL_DM_LABEL@@')?.item.id;
+    if (id === 'individual') id = [...editors.values()].find(editor => editor.item.label === 'Alexey Belykh')?.item.id;
     if (!editors.has(id) && /^dm_\d+$/.test(id)) id = [...editors.values()].find(e=>e.item.kind==='private' && e.item.chatId===Number(id.slice(3)))?.item.id;
     if (!editors.has(id)) id = editors.keys().next().value;
     if (!id) return;
     const salon=document.querySelector('#salon-link');
-    const historyKey=/^dm_\d+$/.test(id)?(editors.get(id).item.label==='@@SECOND_DM_LABEL@@'?'individual_2':'individual'):({individual_dm:'individual',individual_2_dm:'individual_2'}[id] ?? id);
+    const historyKey=/^dm_\d+$/.test(id)?(editors.get(id).item.label==='@@SECOND_DM_LABEL@@'?'individual_2':'individual'):id;
     const canResume=/^(piwep|curvelab|arri|lightcone|lake|owner_dm|guest_dm|individual|individual_2|salon_nikita|moisimeiz)$/.test(historyKey);
-    if(salon && account.key!==list.original){const peer=editors.get(id).item.chatId;salon.href=peer?'/nikita/accounts/'+account.key+'/'+encodeURIComponent(id)+'/':'#profiles';}
+    if(salon && id==='web')salon.href='/';
+    else if(salon && account.key!==list.original){const peer=editors.get(id).item.chatId;salon.href=peer?'/nikita/accounts/'+account.key+'/'+encodeURIComponent(id)+'/':'#profiles';}
     else if(salon)salon.href=canResume?'https://@@SITE_HOST@@/nikita/'+historyKey+'/?resume=1':'/go/hub?chat='+encodeURIComponent(id);
     for (const [key, editor] of editors) {
       if (!editor.section.hidden && key !== id) flushEditor(editor);
@@ -91,7 +97,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     editor.form.elements.thinking.disabled = true;
     try {
       const model = editor.form.elements.model.value;
-      const metadata = await metadataFor(model);
+      const metadata = await metadataFor(editor, model);
       if (generation !== editor.metadataGeneration || editor.form.elements.model.value !== model) return;
       editor.form.elements.thinking.replaceChildren(...metadata.levels.map(level => new Option(({medium:'Med', minimal:'Min', xhigh:'XHi', high:'High', low:'Low', off:'Off'})[level.toLowerCase()] ?? level, level)));
       editor.form.elements.thinking.value = metadata.levels.includes(selected) ? selected : metadata.level;
@@ -103,6 +109,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     }
   };
   function fill(editor, item) {
+    if (item.kind === 'web' && item.revision < editor.item.revision) return;
     editor.item = item;
     updateReplyHint(editor);
     const scope = editor.section.querySelector('[data-memory-scope]');
@@ -113,7 +120,11 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     const notice = editor.section.querySelector('[data-notice]');
     notice.textContent = item.notice || ''; notice.hidden = !item.notice;
     editor.tab.textContent = item.label;
-    const fingerprint = JSON.stringify(item.settings);
+    if (editor.root) {
+      editor.root.disabled = !item.rootAvailable;
+      editor.root.setAttribute('aria-pressed', String(item.settings.root === true));
+    }
+    const fingerprint = fingerprintOf(item);
     if (editor.dirty) {
       if (fingerprint !== editor.baseline) {
         editor.conflict = true;
@@ -191,14 +202,25 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     section.dataset.profile = item.id;
     if (item.id === 'owner_dm') addRequestInspector(section);
     section.querySelector('h2').textContent = item.label;
-    const privateConversation = item.kind === 'private' || item.kind === 'private_default';
-    section.querySelector('.identity').textContent = item.kind === 'private_default'
+    const web = item.kind === 'web';
+    const privateConversation = web || item.kind === 'private' || item.kind === 'private_default';
+    section.querySelector('.identity').textContent = web ? 'Your Pi web conversation.' : item.kind === 'private_default'
       ? 'Shared defaults; each person keeps a separate conversation and history.'
       : privateConversation ? 'Your private Telegram conversation.' : 'Telegram ' + (item.chatIds || [item.chatId]).join(' / ');
     const form = section.querySelector('form');
-    accountSwitches(form,list.accounts,account.key,item.id==='individual_dm' && item.chatId ? 'dm_'+item.chatId : item.id,
+    accountSwitches(form,list.accounts,account.key,web ? null : item.id==='individual_dm' && item.chatId ? 'dm_'+item.chatId : item.id,
       text=>message(form.querySelector('[data-account-error]'),text,Boolean(text)));
     if (item.kind !== 'private') form.elements.voicePreset.parentElement.remove();
+    let root;
+    if (web) {
+      for (const name of ['textOutput','voiceOutput']) form.elements[name].closest('label').remove();
+      form.elements.replyMode.closest('.profile-picker-field').hidden = true;
+      for (const button of form.querySelectorAll('[data-action]')) button.remove();
+      section.querySelector('[data-reset-hint]').hidden = true;
+      root = document.createElement('button'); root.type = 'button'; root.className = 'toggle';
+      root.dataset.profileRoot = ''; root.textContent = 'Root'; root.title = 'Host administration for Web only';
+      (form.querySelector('[data-openai-account=plus]') || form.querySelector('.format-switches').lastElementChild)?.after(root);
+    }
     const toolbar = document.createElement('div'); toolbar.className = 'profile-toolbar';
     form.prepend(toolbar);
     addShowControls(form, item.id);
@@ -210,7 +232,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     if (privateConversation) {
       form.elements.groupOn.closest('.number-slot').title = 'Earlier messages in this private conversation';
       form.elements.groupOn.name = 'memory'; // The existing DM gate, not a group-wide switch.
-      form.querySelector('[data-dialogue-label]').textContent = 'Dialogue';
+      form.querySelector('[data-dialogue-label]').textContent = web ? 'Memory' : 'Dialogue';
     }
     for (const slot of form.querySelectorAll('.number-slot')) {
       const toggle = slot.querySelector('[type=checkbox]'), count = slot.querySelector('[type=number]');
@@ -220,6 +242,11 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       }
       count.id = `${item.id}-${count.name}`;
       toggle.setAttribute('aria-controls', count.id);
+      if (web) {
+        count.min = '100'; count.max = '200'; count.step = '100';
+        section.querySelector('[data-memory-help]').textContent = 'Keep up to 100 or 200 recent dialogue messages. Turning Memory off keeps saved history but does not attach it to new requests.';
+        continue;
+      }
       toggle.addEventListener('change', () => {
         // Pausing keeps the displayed count. A never-used window starts at one.
         if (toggle.checked && !(count.valueAsNumber > 0)) { count.value = '1'; count.focus(); count.select(); }
@@ -239,8 +266,15 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault(); selectProfile(item.id, true);
     });
-    const editor = { section, form, tab, item, pickers, feedback: form.querySelector('.feedback'),
+    const editor = { section, form, tab, item, pickers, root, feedback: form.querySelector('.feedback'),
       baseline: null, dirty: false, conflict: false, edits: 0, metadataGeneration: 0 };
+    if (root) root.onclick = () => enqueue(async () => {
+      const value = root.getAttribute('aria-pressed') !== 'true';
+      try {
+        apply(await request(endpoint + '/web', {action:'root', value}));
+        message(editor.feedback, '');
+      } catch (error) { message(editor.feedback, error.message, true); }
+    });
     form.elements.model.addEventListener('change', () => { editor.metadata = updateThinking(editor, ''); });
     form.elements.replyMode.addEventListener('change', () => { updateReplyHint(editor); });
     const isText = input => input instanceof HTMLTextAreaElement || input.type === 'number';
@@ -318,7 +352,9 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
         }
       }
       const edits = editor.edits, baseline = editor.baseline;
-      const write = () => request(endpoint + '/' + encodeURIComponent(editor.item.id), { action, revision, settings });
+      const write = () => request(endpoint + '/' + encodeURIComponent(editor.item.id), {
+        action, revision: editor.item.kind === 'web' ? editor.item.revision : revision, settings
+      });
       let data;
       try { data = await write(); }
       catch (error) {
@@ -332,7 +368,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       }
       if (action === 'save' && edits === editor.edits) editor.dirty = false;
       // Acknowledge our own write without replacing text typed while it was in flight.
-      if (editor.dirty) editor.baseline = JSON.stringify(data.profiles.find(item => item.id === editor.item.id).settings);
+      if (editor.dirty) editor.baseline = fingerprintOf(data.profiles.find(item => item.id === editor.item.id));
       apply(data);
       message(editor.feedback, action === 'reset' ? 'Fresh context started.' : action === 'restore'
         ? 'Retained history restored.' : '');

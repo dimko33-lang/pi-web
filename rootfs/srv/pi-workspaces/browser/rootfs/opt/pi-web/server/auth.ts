@@ -20,11 +20,20 @@ const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SESS_FILE = path.join(__dirname, '..', 'data', 'sessions.json');
 
+const CURVE_COOKIE = '__Host-curve_sid';
+const curveSessions = new Map<string, { actor: number; expires: number }>();
+
 function loadSessions(): Map<string, number> {
   try {
     const raw = JSON.parse(fs.readFileSync(SESS_FILE, 'utf8'));
     const now = Date.now();
-    return new Map(Object.entries(raw).filter(([, exp]) => Number(exp) > now) as [string, number][]);
+    if (raw?.__curve && typeof raw.__curve === 'object') {
+      for (const [sid, value] of Object.entries(raw.__curve) as [string, any][]) {
+        if (/^[a-f0-9]{48}$/.test(sid) && Number.isSafeInteger(value?.actor) && value.actor > 0 && value.expires > now)
+          curveSessions.set(sid, { actor: value.actor, expires: value.expires });
+      }
+    }
+    return new Map(Object.entries(raw).filter(([sid, exp]) => /^[a-f0-9]{48}$/.test(sid) && Number(exp) > now) as [string, number][]);
   } catch {
     return new Map();
   }
@@ -43,6 +52,7 @@ const PASS_PRINT = crypto.createHash('sha256').update(PASSWORD || process.env.PI
     /* Missing legacy fingerprints also invalidate existing sessions. */
     if (savedPrint !== PASS_PRINT) {
       sessions.clear();
+      curveSessions.clear();
       fs.writeFileSync(SESS_FILE, JSON.stringify({ __print: PASS_PRINT }));
       console.log("[auth] credentials changed; all sessions invalidated");
     }
@@ -52,7 +62,7 @@ const PASS_PRINT = crypto.createHash('sha256').update(PASSWORD || process.env.PI
 function saveSessions() {
   try {
     fs.mkdirSync(path.dirname(SESS_FILE), { recursive: true });
-    fs.writeFileSync(SESS_FILE, JSON.stringify({ __print: PASS_PRINT, ...Object.fromEntries(sessions) }));
+    fs.writeFileSync(SESS_FILE, JSON.stringify({ __print: PASS_PRINT, ...Object.fromEntries(sessions), __curve: Object.fromEntries(curveSessions) }), { mode: 0o600 });
   } catch { /* Session persistence is best-effort. */ }
 }
 
@@ -120,6 +130,24 @@ export function createSession(res) {
   });
   if (secure) markScreenSession(res,sid);
   return sid;
+}
+
+// Use the existing browser session store, but an independent, non-owner scope.
+export function createCurveSession(req, res, actor: number) {
+  if (!req.secure || !Number.isSafeInteger(actor) || actor <= 0) throw Error('Secure CurveLab login required');
+  const now = Date.now(), age = 8 * 60 * 60 * 1000;
+  for (const [sid, session] of curveSessions) if (session.expires <= now) curveSessions.delete(sid);
+  const old = req.cookies?.[CURVE_COOKIE];
+  if (typeof old === 'string') curveSessions.delete(old);
+  const sid = crypto.randomBytes(24).toString('hex');
+  curveSessions.set(sid, { actor, expires: now + age }); saveSessions();
+  res.cookie(CURVE_COOKIE, sid, { httpOnly: true, secure: true, sameSite: 'strict', path: '/', maxAge: age });
+}
+
+export function curveSessionActor(req): number | undefined {
+  if (!req.secure) return;
+  const session = curveSessions.get(req.cookies?.[CURVE_COOKIE]);
+  return session && session.expires > Date.now() ? session.actor : undefined;
 }
 
 /* AUTH CHECK: validate cl_sid when credentials are configured. */
