@@ -56,7 +56,7 @@ def preflight():
 
 def packages():
     run('systemctl','mask','--runtime','nginx.service')
-    run('apt-get','-o','DPkg::Lock::Timeout=120','update');run('apt-get','-o','DPkg::Lock::Timeout=120','install','-y','nginx','certbot','docker.io','python3-venv','rsync','acl','sudo','bubblewrap','polkitd','e2fsprogs','ca-certificates','curl','openssl','iproute2','nftables','build-essential','python3-dev','libvulkan1','git','xz-utils');run('systemctl','unmask','--runtime','nginx.service');run('systemctl','disable','--now','nginx');run('systemctl','enable','--now','docker')
+    run('apt-get','update');run('apt-get','install','-y','nginx','certbot','docker.io','python3-venv','rsync','acl','sudo','bubblewrap','polkitd','e2fsprogs','ca-certificates','curl','openssl','iproute2','nftables','build-essential','python3-dev','libvulkan1','git','xz-utils');run('systemctl','unmask','--runtime','nginx.service');run('systemctl','disable','--now','nginx');run('systemctl','enable','--now','docker')
 
 def accounts():
     if not any(g.gr_name=='pi-tools' for g in grp.getgrall()):run('groupadd','--system','pi-tools')
@@ -304,8 +304,11 @@ def main():
             route=run('ip','-4','route','get','1.1.1.1',out=True).split()
             if 'src' in route:ip=route[route.index('src')+1]
         domain=domain_name(os.environ.get('PI_WEB_DOMAIN',''),ip);directory(S,0o700);write(S/'version',VERSION+'\n');write(S/'domain',domain+'\n')
-    with (S/'install.lock').open('a') as lock:
+    with (S/'install.lock').open('a') as lock, tempfile.TemporaryDirectory(prefix='pi-web-apt-',dir='/opt') as helpers:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        # The same bounded wait covers direct APT calls and both Playwright subprocesses.
+        write(P(helpers)/'apt-get',(REPO/'tools/apt_wait.py').read_bytes(),0o700)
+        ENV['PATH']=helpers+':'+ENV['PATH']
         if not (S/'inputs.json').exists():
             override=None
             if os.environ.get('PI_WEB_BINDINGS'):

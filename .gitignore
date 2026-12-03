@@ -388,6 +388,7 @@
 !/rootfs/var/www/pi-web-card/robots.txt
 !/rootfs/var/www/pi-web-card/share.html
 !/tools/check.py
+!/tools/apt_wait.py
 !/tools/content_boundary.py
 !/tools/install_config.py
 !/tools/notes_publisher.py
