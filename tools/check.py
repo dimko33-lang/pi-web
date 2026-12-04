@@ -110,8 +110,9 @@ def check(d,schema,manifest):
     for f in d.rglob('*'):
         if f.is_file() and not f.is_symlink():assert not re.search(rb'@@[A-Z][A-Z_0-9]*@@',f.read_bytes()),f
     card=(d/'var/www/pi-web-card/home.html').read_text();csp=(ng/'sites-available/instance-site-reader').read_text()
-    assert f'/install-singularity?v={VERSION}' in card and f'/releases/tag/v{VERSION}' in card
-    assert not re.search(r'<button\b[^>]*\baria-pressed="true"',card) and '<code id="cmd">Choose Stable or Singularity Pre-release</code>' in card
+    assert f'/releases/tag/v{VERSION}">v{VERSION} · Release notes</a>' in card
+    assert re.findall(r'<button\b[^>]*\baria-pressed="true"[^>]*>([^<]+)</button>',card)==['curl']
+    assert '<code id="cmd">curl -fsSL https://dimko33.xyz/install | bash</code>' in card
     panel_entry=(ng/'snippets/pi-nikita-site-entry.conf').read_text()
     assert 'location = /_site/installed-release {\n auth_request /_nikita_save_check;' in panel_entry
     for script in re.findall(r'<script\b[^>]*>(.*?)</script>',card,re.I|re.S):

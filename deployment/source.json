@@ -1973,7 +1973,7 @@
     },
     "var/www/pi-web-card/home.html": {
       "mode": "0644",
-      "sha256": "bb28345b1a65979fcd6d8f388511e6c35b1e16b7d0d38eebf64637351fbb3607",
+      "sha256": "cab059c2473332dfaa6f6928a9eecf367bad4c99cb106993cacbef370457ad3c",
       "source": "adapted"
     },
     "var/www/pi-web-card/pi-web-card-c83fed50.png": {

@@ -10,7 +10,7 @@ B='/srv/pi-workspaces/browser/rootfs'
 APP=B+'/opt/pi-web'
 DATA='/srv/pi-workspaces/nikita/rootfs/opt/pi-web/data'
 STATE='/var/lib/pi-web-installer'
-VERSION='0.16.2-rc.4'
+VERSION='0.16.2-rc.5'
 RELEASE='/opt/pi-web-release-'+VERSION
 DEFAULTS=META/'reference-defaults.json'
 

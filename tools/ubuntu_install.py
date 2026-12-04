@@ -5,6 +5,7 @@ from pathlib import Path as P
 from install_config import APP,B,DATA,META,RELEASE,STATE,TG,VERSION,catalog,domain_name,new_instance,seeds
 from prepare import REPO,bindings,load,stage,verify
 from pack_release import selected
+from prepare_room import prepare_room
 
 S=P(STATE); CL='/srv/nikita-projects/curvelab'; ROOM='/srv/nikita-projects/nikita'; NODE='v22.23.4'; ENV={**os.environ,'PATH':'/opt/node22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','DEBIAN_FRONTEND':'noninteractive','PIP_DISABLE_PIP_VERSION_CHECK':'1','npm_config_update_notifier':'false'}
 DEFER={'tg-agent.service','nikita-salon-history.timer','nikita-salon-piwep.timer'}
@@ -284,6 +285,7 @@ def health(cfg,https):
 
 def activate(cfg,v):
     init_workshop()
+    prepare_room(cfg, ROOM)
     enabled=[sub(n,v) for n,state in load(META/'platform.json')['unitStates'].items() if state=='enabled' and n not in DEFER]
     run('systemctl','daemon-reload');run('systemctl','enable','--now',*enabled);health(cfg,False);run('systemctl','enable','--now','nginx');health(cfg,True)
     for n in enabled:run('systemctl','is-active','--quiet',n)
