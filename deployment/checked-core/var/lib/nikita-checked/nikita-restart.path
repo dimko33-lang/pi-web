@@ -1,0 +1,7 @@
+[Unit]
+Description=Notify the detached Nikita verifier of an owner-panel decision
+[Path]
+PathChanged=/run/pi-core-decisions
+Unit=nikita-restart.service
+[Install]
+WantedBy=multi-user.target

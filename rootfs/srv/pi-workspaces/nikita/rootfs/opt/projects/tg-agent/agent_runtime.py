@@ -33,7 +33,9 @@ from telegram_blocks import message_parts, verify_blocks
 from image_delivery import confirmation_key, confirm_image, generate_and_reply, quota_command, read_quota
 from avatar_tool import avatar_allowed, own_avatar
 from room_access import change_curvelab_profile, curve_editors, room_scope
+import conversation_profiles, profile_turn
 import curve_window
+import project_tasks
 from preview_delivery import remember_artifact, show_artifact, deliver_artifact
 from motion_frames import attachment_type, motion_type, sample_motion, INLINE
 from voice_notes import is_voice, recognize, voice_prompt, audio_context, VoiceError
@@ -194,6 +196,8 @@ class Runtime:
         self.semaphore = asyncio.Semaphore(3)
         self.socket = str(self.root/'agent-bridge.sock')
         self.tokens = {}
+        self.profile_claims = profile_turn.Claims()
+        self.project_tasks = project_tasks.Tasks()
         self.current_requests = {}
         self.image_confirmations = {}
         self.avatar_lock = asyncio.Lock()
@@ -390,7 +394,16 @@ class Runtime:
     async def bridge(self, reader, writer):
         try:
             request = json.loads(await asyncio.wait_for(reader.readline(),5))
-            if isinstance(request, dict) and set(request) == {'owner_dev_task'}:
+            if isinstance(request, dict) and set(request) == {'claim_project_storage'}:
+                peer = writer.get_extra_info('socket').getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+                if struct.unpack('3i', peer)[1] != 0:
+                    raise ValueError('Host runner required')
+                result = self.project_tasks.redeem(request['claim_project_storage'])
+            elif isinstance(request,dict) and set(request)=={'claim_profile_turn'}:
+                peer=writer.get_extra_info('socket').getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12)
+                if struct.unpack('3i',peer)[1]!=0:raise ValueError('Host runner required')
+                result=self.profile_claims.redeem(self,request['claim_profile_turn'])
+            elif isinstance(request, dict) and set(request) == {'owner_dev_task'}:
                 peer = writer.get_extra_info('socket').getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
                 if struct.unpack('3i', peer)[1] != 0:
                     raise ValueError('Operator access required')
@@ -423,6 +436,12 @@ class Runtime:
 
     def room_scope(self, ctx):
         return room_scope(ctx, owner=self.bot.OWNER_ID, piweb=PUBLIC_CHAT_ID, curvelab=CURVELAB_CHAT_ID)
+
+    current_profile_settings=staticmethod(profile_for_chat)
+
+    def current_profile_scope(self,ctx):
+        return profile_turn.binding(os.environ.get('NIKITA_PROFILE_ACCOUNT'),ctx.get('profile_account_id'),
+            conversation_profiles.CHAT_PROFILES.get(-ctx['uid']),-ctx['uid'])
 
     def browser_workspace_allowed(self, ctx):
         return self.bridge_allowed(ctx) if ctx.get('curve_window') is True else self.room_scope(ctx) == 'curvelab'
@@ -597,13 +616,19 @@ class Runtime:
         source = target.get('reply_to')
         current = (type(source) is int and source > 0 and target.get('chat_id') == (-uid if channel else uid))
         scope = self.room_scope(ctx)
+        developing=bool(current and ctx.get('profile_epoch') and ctx.get('group_ideas')=='edit' and ctx.get('file_delivery')
+                        and profile_turn.epoch(ctx['profile_scope'])==ctx['profile_epoch'])
         return tools_for_grants(
             'telegram_common', *telegram_role_grants(self.tool_role(uid, channel, actor)),
+            'room_profile_admin' if current and profile_turn.owner_source(self,ctx) else None,
+            'profile_skills' if current and ctx.get('profile_scope') else None,
+            'profile_development' if developing else None,
             'telegram_workspace' if not self.project_runner(uid, channel) else None,
             'telegram_message' if current else None,
+            'project_proposals' if current and ctx.get('project_gate') and project_tasks.epoch(*ctx['project_gate'][:2]) == ctx['project_gate'][2] else None,
             'telegram_pin' if current and channel and ctx.get('group_ideas') in ('read', 'edit') else None,
             'telegram_avatar' if current and avatar_allowed(ctx, self.bot.OWNER_ID, PUBLIC_CHAT_ID) else None,
-            'nikita_workshop' if scope == 'workshop' else None,
+            'nikita_workshop' if scope == 'workshop' and (not ctx.get('profile_scope') or developing) else None,
             'nikita_diary' if scope == 'workshop' and Path('/run/nikita-notes.sock').is_socket() else None,
             'curvelab_editor' if scope == 'curvelab' else None,
             'public_browser', 'turn_artifact' if current and ctx.get('file_delivery') else None,
@@ -621,6 +646,13 @@ class Runtime:
         if not isinstance(params,dict):
             raise ValueError('Invalid parameters')
         uid = ctx['uid']
+        if action=='profile_settings':return await profile_turn.owner_settings(self,ctx,params)
+        if action in ('profile_skill','develop_profile'):
+            if params.get('action') not in (profile_turn.READS if action=='profile_skill' else profile_turn.MUTATIONS):
+                raise ValueError('Invalid skill action')
+            return await self.profile_claims.request(self,ctx,params)
+        if action == 'propose_project_task':
+            return await self.project_tasks.propose(self, ctx, params)
         if action == 'nikita_command':
             if set(params) != {'command'}:
                 raise ValueError('The Nikita working copy is not available in this turn')
@@ -958,9 +990,22 @@ class Runtime:
         ctx['file_delivery'] = bool(file_delivery and 'image_target' in ctx and type(actor) is int and actor > 0)
         group_ideas = group_ideas if channel and 'image_target' in ctx else None
         ctx['group_ideas'] = group_ideas
+        if (channel and not web and not self_dev and tools_enabled and ctx['file_delivery'] and group_ideas == 'edit'
+                and type(actor_id) is int and actor_id > 0 and -uid in (PUBLIC_CHAT_ID, CURVELAB_CHAT_ID)):
+            project = 'piwep' if -uid == PUBLIC_CHAT_ID else 'curvelab'
+            version = project_tasks.epoch(project, -uid)
+            if version:
+                ctx['project_gate'] = (project, -uid, version)
         room = 'curvelab' if web else self.room_scope(ctx)
         if channel and -uid == CURVELAB_CHAT_ID and group_ideas == 'edit' and room != 'curvelab':
             group_ideas = ctx['group_ideas'] = 'read'
+        skill_context=None
+        if channel and not web and not self_dev and profile and os.environ.get('NIKITA_PROFILE_ACCOUNT') and 'image_target' in ctx:
+            ctx['profile_account_id']=(await self.client.get_me(input_peer=True)).user_id
+            scope=self.current_profile_scope(ctx)
+            if scope:
+                ctx['profile_scope']=scope;ctx['profile_epoch']=profile_turn.epoch(scope)
+                skill_context=await self.profile_claims.request(self,ctx,{'action':'describe'})
         ctx['allowed_tools'] = self.allowed_tools(ctx)
         self.tokens[token] = ctx
         directory = self.root/'pi-sessions'/self.peer_directory(uid)
@@ -971,6 +1016,15 @@ class Runtime:
             '--model',model,'--thinking',thinking,
             '--no-extensions','--no-mcp','--no-skills','--no-prompt-templates','--no-context-files','--no-approve',
             '--extension',str(self.root/'agent_tools.ts')]
+        profile_instructions=''
+        if skill_context:
+            if tools_enabled:
+                for pin in skill_context['skills'].values():
+                    if not re.fullmatch('[0-9a-f]{64}',pin):raise ValueError('Invalid skill pin')
+                    args+=['--skill',str(profile_turn.STORE/'skills'/pin/'SKILL.md')]
+                if skill_context['skills']:
+                    profile_instructions+='\nActive Pi skills (load via profile_skill read, execute via invoke): '+json.dumps(skill_context['descriptions'],ensure_ascii=False)
+            if skill_context['rule']:profile_instructions+='\nLocal conversation rule: '+skill_context['rule']
         if self_dev:
             args += ['--system-prompt', 'You are Nikita, developing your own working copy. Use nikita_command to inspect it, make and test changes, and commit the reviewed diff on its local branch. Changes are proposals, not a deployment. Never claim a test or commit you did not observe. Report the exact commit and tests to the owner.']
         elif not native_pi:
@@ -1032,6 +1086,7 @@ class Runtime:
         if not self_dev and profile and (native_pi or 'basePrompt' in profile or profile.get('baseOn') is False):
             fallback = '' if native_pi or 'basePrompt' in profile else (self.root / 'working-rules.md').read_text()
             system_text = profile_prompt.system_text(profile, fallback, addressing_rule if addressed_candidate else '')
+            system_text+=profile_instructions
             # Keep large prompts out of argv/env and preserve literal file-like text.
             system_file = directory / ('system-' + token + '.txt')
             descriptor = os.open(system_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -1042,6 +1097,8 @@ class Runtime:
                 if system_text: args += ['--append-system-prompt', str(system_file)]
             else:
                 env['NIKITA_SYSTEM_FILE'] = str(system_file)
+        elif profile_instructions:
+            args+=['--append-system-prompt',profile_instructions]
         async def invoke(body, earlier):
             # Read-only history input must never enter ctx['image_sources'] for editing or delivery.
             proc = await asyncio.create_subprocess_exec(*args,*('@'+str(f) for f in earlier),cwd=str(workspace),env=env,
@@ -1223,8 +1280,10 @@ class Runtime:
         if queue and event.id <= queue.activation_tip:
             return
         recovering = bool(queue and (retry or event.id <= queue.boot_tip))
+        task_confirmation = (event.chat_id in (PUBLIC_CHAT_ID, CURVELAB_CHAT_ID) and not owner_requested and not retry
+                             and self.project_tasks.matching(event, self.bot.OWNER_ID))
         image_confirmation = confirmation_key(self, event) is not None
-        direct = circle is not None or image_confirmation
+        direct = circle is not None or image_confirmation or task_confirmation
         name = name_address(surface.text, names, name_formats=self.uses_name_formats(event.chat_id))
         addressed_candidate = False
         if not direct and (mode != 'all' or queue) and not (lightcone and owner_requested):
@@ -1287,6 +1346,13 @@ class Runtime:
                 async with self.semaphore:
                     if recovering and (expires <= time.time() or not lightcone_replies_enabled()):
                         queue.forget(event.id)
+                        return
+                    if task_confirmation:
+                        def task_enabled():
+                            rule = channel_reply_policy(event.chat_id)
+                            return bool(rule and rule[1] != 'off' and (rule[0] or {}).get('toolsOn', True)
+                                        and not channel_reply_mute(event.chat_id))
+                        await self.project_tasks.confirm(self, event, task_enabled)
                         return
                     if image_confirmation:
                         if queue:
@@ -1429,7 +1495,7 @@ class Runtime:
             if self.access.allowed(uid):
                 return await self.reply(uid,'Доступ уже есть. Просто напиши, чем помочь.')
             if self.access.join(uid,text[6:].strip()):
-                return await self.reply(uid,'Привет! Я Никита. Дима пригласил тебя: можем разбирать твой проект, искать информацию, писать тексты и работать с формулами. Расскажи, над чем работаешь.')
+                return await self.reply(uid,'Привет! Я Никита. @@OWNER_LABEL@@ пригласил тебя: можем разбирать твой проект, искать информацию, писать тексты и работать с формулами. Расскажи, над чем работаешь.')
             # No unsolicited reply to unapproved accounts, even on invalid invite.
             return
         if not self.access.allowed(uid): return

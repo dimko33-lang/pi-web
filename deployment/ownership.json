@@ -80,6 +80,11 @@
       "mode": "0755",
       "user": "root"
     },
+    "etc/systemd/system/curvelab-runner@.service.d": {
+      "group": "root",
+      "mode": "0755",
+      "user": "root"
+    },
     "etc/systemd/system/nikita-reader-door.service.d": {
       "group": "root",
       "mode": "0755",
@@ -527,6 +532,11 @@
       "mode": "0644",
       "user": "root"
     },
+    "etc/systemd/system/curvelab-runner@.service.d/profile-versions.conf": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "etc/systemd/system/nikita-history-view.service": {
       "group": "root",
       "mode": "0644",
@@ -823,6 +833,11 @@
       "user": "root"
     },
     "etc/systemd/system/tg-agent.service.d/75-curvelab-web.conf": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/tg-agent.service.d/profile-account.conf": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -1312,6 +1327,11 @@
       "mode": "0644",
       "user": "root"
     },
+    "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/core-review.ts": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/curve-window.ts": {
       "group": "root",
       "mode": "0644",
@@ -1413,6 +1433,11 @@
       "user": "root"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/reasoning-accumulator.ts": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/room-owner-settings.ts": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -1717,6 +1742,16 @@
       "mode": "0600",
       "user": "pi-nikita"
     },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/profile_turn.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/project_tasks.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/public_site.py": {
       "group": "root",
       "mode": "0644",
@@ -1957,6 +1992,11 @@
       "mode": "0644",
       "user": "root"
     },
+    "usr/local/lib/pi-project-storage.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "usr/local/lib/pi-telegram/account_ipc.py": {
       "group": "root",
       "mode": "0644",
@@ -2012,6 +2052,11 @@
       "mode": "0644",
       "user": "root"
     },
+    "usr/local/lib/pi-tools/checked_versions.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "usr/local/lib/pi-tools/host.ts": {
       "group": "root",
       "mode": "0644",
@@ -2027,7 +2072,17 @@
       "mode": "0644",
       "user": "root"
     },
+    "usr/local/lib/pi-tools/profile_skills.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "usr/local/lib/pi-tools/registry.ts": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-tools/registry_artifact.py": {
       "group": "root",
       "mode": "0644",
       "user": "root"

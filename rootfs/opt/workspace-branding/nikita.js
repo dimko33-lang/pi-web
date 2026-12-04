@@ -13,6 +13,8 @@ html[data-theme] :is(.feed-source,#publications small,.hint,.intro,.identity,.sc
 html[data-theme] :is(select,textarea){background:var(--paper);color:var(--ink);border-color:var(--line)}
 html[data-theme] .profile-picker-list{background:var(--paper);color:var(--ink)}
 html[data-theme] .instruction-show,html[data-theme] .profile-toolbar :is(button,input[type=number]){background:transparent;border-color:transparent;box-shadow:none}
+:where(form .format-switches) button.toggle[aria-pressed=false]{color:var(--switch-off)}
+:where(form .format-switches) button.toggle[aria-pressed=true]{color:var(--ink);font-weight:600}
 html[data-theme] header .reader-tools{flex:none;align-self:flex-start;margin:2px 0 0 auto}
 html[data-theme] header .reader-tools button{width:28px;height:28px;padding:0;border:0;border-radius:0;background:transparent;font:18px/1 system-ui}
 html[data-theme] #profile-tabs a[aria-current=page],html[data-theme] .profile-picker-option[aria-selected=true]{color:var(--ink)}
@@ -56,7 +58,7 @@ function readerTools(order) {
  const mount=()=>{
   const q=s=>document.querySelector(s), panel='https://@@PANEL_HOST@@', chat=!!q('#chatMsgs'), profiles=q('#profile-tabs'), salon=q('.salon-nav');
   if((!chat&&!profiles&&!salon)||q('#nika-global'))return;
-  const items=[['nikita',''],['Pi Web','piwep'],['CurveLab','curvelab'],['ARRI','arri'],['LightCone','lightcone'],['Soul Lake','lake'],['My Simeiz','moisimeiz'],['Salon Niki','salon_nikita'],['My DM','owner_dm'],['Other DMs','guest_dm'],['Alexey Belykh','individual'],['Notes','notes'],['LC','lc'],['DB','db']];
+  const items=[['nikita',''],['Pi Web','piwep'],['CurveLab','curvelab'],['ARRI','arri'],['LightCone','lightcone'],['Soul Lake','lake'],['My Simeiz','moisimeiz'],['Salon Niki','salon_nikita'],['My DM','owner_dm'],['Other DMs','guest_dm'],['@@PERSONAL_DM_LABEL@@','individual'],['Notes','notes'],['LC','lc'],['DB','db']];
   if(profiles && (new URLSearchParams(location.search).get('account')||'nikita')==='nikita')items.splice(items.findIndex(([,id])=>id==='notes'),0,['@@SECOND_DM_LABEL@@','individual_2']);
   // Mirror the Web profile only when the authenticated editor exposes its native tab.
   if(profiles)items.splice(items.findIndex(([,id])=>id==='piwep')+1,0,['Web','web']);

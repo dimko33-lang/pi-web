@@ -71,7 +71,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
   }));
   const selectProfile = (id, push = false) => {
     if (id === 'individual_2') id = [...editors.values()].find(editor => editor.item.kind === 'private' && editor.item.label === '@@SECOND_DM_LABEL@@')?.item.id;
-    if (id === 'individual') id = [...editors.values()].find(editor => editor.item.label === 'Alexey Belykh')?.item.id;
+    if (id === 'individual') id = [...editors.values()].find(editor => editor.item.label === '@@PERSONAL_DM_LABEL@@')?.item.id;
     if (!editors.has(id) && /^dm_\d+$/.test(id)) id = [...editors.values()].find(e=>e.item.kind==='private' && e.item.chatId===Number(id.slice(3)))?.item.id;
     if (!editors.has(id)) id = editors.keys().next().value;
     if (!id) return;
@@ -120,9 +120,11 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     const notice = editor.section.querySelector('[data-notice]');
     notice.textContent = item.notice || ''; notice.hidden = !item.notice;
     editor.tab.textContent = item.label;
+    if (editor.development) editor.development.setAttribute('aria-pressed',String(item.developmentOn===true));
     if (editor.root) {
-      editor.root.disabled = !item.rootAvailable;
-      editor.root.setAttribute('aria-pressed', String(item.settings.root === true));
+      const project = typeof item.projectTaskGate === 'boolean';
+      editor.root.disabled = !project && !item.rootAvailable;
+      editor.root.setAttribute('aria-pressed', String(project ? item.projectTaskGate : item.settings.root === true));
     }
     const fingerprint = fingerprintOf(item);
     if (editor.dirty) {
@@ -211,15 +213,22 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     accountSwitches(form,list.accounts,account.key,web ? null : item.id==='individual_dm' && item.chatId ? 'dm_'+item.chatId : item.id,
       text=>message(form.querySelector('[data-account-error]'),text,Boolean(text)));
     if (item.kind !== 'private') form.elements.voicePreset.parentElement.remove();
-    let root;
+    let root, development;
     if (web) {
       for (const name of ['textOutput','voiceOutput']) form.elements[name].closest('label').remove();
       form.elements.replyMode.closest('.profile-picker-field').hidden = true;
       for (const button of form.querySelectorAll('[data-action]')) button.remove();
       section.querySelector('[data-reset-hint]').hidden = true;
+    }
+    if (web || typeof item.projectTaskGate === 'boolean') {
       root = document.createElement('button'); root.type = 'button'; root.className = 'toggle';
-      root.dataset.profileRoot = ''; root.textContent = 'Root'; root.title = 'Host administration for Web only';
+      root.dataset.profileRoot = ''; root.textContent = !web && typeof item.developmentOn==='boolean' ? 'Project tasks' : 'Root'; root.title = web ? 'Host administration for Web only' : 'Owner-approved project tasks; no host shell';
       (form.querySelector('[data-openai-account=plus]') || form.querySelector('.format-switches').lastElementChild)?.after(root);
+    }
+    if (typeof item.developmentOn==='boolean') {
+      development=document.createElement('button');development.type='button';development.className='toggle';
+      development.textContent='Develop';development.title='Allow changes in this profile only';
+      form.querySelector('.format-switches').append(development);
     }
     const toolbar = document.createElement('div'); toolbar.className = 'profile-toolbar';
     form.prepend(toolbar);
@@ -266,12 +275,16 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault(); selectProfile(item.id, true);
     });
-    const editor = { section, form, tab, item, pickers, root, feedback: form.querySelector('.feedback'),
+    const editor = { section, form, tab, item, pickers, root, development, feedback: form.querySelector('.feedback'),
       baseline: null, dirty: false, conflict: false, edits: 0, metadataGeneration: 0 };
+    if (development) development.onclick=()=>enqueue(async()=>{
+      try{apply(await request(endpoint+'/'+encodeURIComponent(item.id),{action:'developmentGate',value:development.getAttribute('aria-pressed')!=='true'}));}
+      catch(e){message(editor.feedback,e.message,true);}
+    });
     if (root) root.onclick = () => enqueue(async () => {
       const value = root.getAttribute('aria-pressed') !== 'true';
       try {
-        apply(await request(endpoint + '/web', {action:'root', value}));
+        apply(await request(endpoint + '/' + encodeURIComponent(item.id), {action:web ? 'root' : 'projectTaskGate', value}));
         message(editor.feedback, '');
       } catch (error) { message(editor.feedback, error.message, true); }
     });
@@ -405,5 +418,19 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       flushEdits(); event.preventDefault(); event.returnValue = '';
     }
   });
+  async function coreReview(id) {
+    if (!/^[a-f0-9]{64}$/.test(id || '')) return;
+    const box=document.createElement('section'), title=document.createElement('h2'), detail=document.createElement('pre');
+    title.textContent='Shared core update';box.append(title,detail);status.before(box);
+    try {
+      const url='/api/core-review/'+id, r=await request(url);
+      detail.textContent=`From: ${r.base}\nTo: ${r.target}\nCode: ${r.code}\nEnvironment: ${r.environment}\nTest receipt: ${r.test}\nRollback receipt: ${r.rollback}\n\n${r.diff}`;
+      const b=document.createElement('button');b.type='button';b.className='toggle';box.append(b);
+      b.textContent=r.decided?'Approval already recorded':'Approve this update';b.disabled=r.decided;
+      b.onclick=async()=>{b.disabled=true;try{await request(url,{action:'approve'});b.textContent='Approved · installation not yet verified';}
+        catch(e){b.textContent=e.message;}};
+    } catch(e) { detail.textContent=e.message; }
+  }
+  void coreReview(new URL(location.href).searchParams.get('coreReview'));
   void start();
 })();

@@ -32,6 +32,8 @@ import { MODELS, DEFAULT_MODEL, loadSaved, getModel as legacyWebModel, available
 import { piContextStatus } from './pi-context.ts';
 import { ChatThinking, chatThinking } from './chat-thinking.ts';
 import { createConversationProfiles, ProfileConflict } from './conversation-profiles.ts';
+import { createRoomSettingsWriter } from './room-owner-settings.ts';
+import { coreReviewRouter } from './core-review.ts';
 import { createCurveWindow } from './curve-window.ts';
 import { createOwnerRequestInspection } from './owner-request-inspection.ts';
 import { createOpenAIAccountRouter } from './openai-account.ts';
@@ -539,6 +541,8 @@ for (const field of ['data','inspection'] as const) {
   if (new Set(tgAccounts.map(a=>fs.existsSync(a[field])?fs.realpathSync(a[field]):path.resolve(a[field]))).size!==tgAccounts.length) throw Error('Shared Telegram account path: '+field);
 }
 const privatePanel=Boolean(process.env.PI_WEB_PASSWORD || process.env.PI_WEB_PASSWORD_HASH);
+if (privatePanel) app.use('/api/core-review',requireAuth,coreReviewRouter({verified:'/run/pi-core-review',
+  decisions:'/run/pi-core-decisions',verifierUid:0,owner:hasOwnerSession}));
 function tgIdentity(a:typeof tgAccounts[number]) { try { return JSON.parse(fs.readFileSync(a.identity,'utf8')).account_id; } catch(e) { if ((e as NodeJS.ErrnoException).code==='ENOENT') return null; throw e; } }
 app.get('/api/telegram/accounts',requireAuth,(_req,res)=>res.set('Cache-Control','no-store').json({original:originalAccount.key,accounts:tgAccounts.map(a=>({key:a.key,label:a.label,identity:tgIdentity(a)}))}));
 const SETTINGS_DEF = { customOn: true, customPrompt: '', character: '', memory: true, systemPrompt: true, root: false,
@@ -565,7 +569,7 @@ const webProfiles = createConversationProfiles({
   title: 'Web', directory: DATA_DIR, file: SETTINGS_FILE, legacyWeb: true, bound: false,
   webRoot: { available: privatePanel && rootAvailable, read: () => privatePanel && currentRootMode() }, webCompatibility,
   catalog: [{ id: 'web', label: 'Web', chatId: null, kind: 'web', tailKey: '' }],
-  basePrompt: webBasePrompt,
+  ownerWebSave:saveWebSettings, basePrompt: webBasePrompt,
   models: () => availableModels(null).map(m => m.id),
   thinking: model => chatThinking.get(model, piContextConfig()),
   defaults: () => {
@@ -611,6 +615,7 @@ const salonRoot=process.env.PI_WEB_SALON_ASSETS || '/var/www/nikita-site';
 if(privatePanel) app.get(/^\/nikita\/(app\.js|style\.css|vendor\/(?:marked\.js|purify\.js|plotly\.js|katex\/(?:katex\.min\.(?:js|css)|fonts\/KaTeX_[A-Za-z0-9_-]+\.woff2)))$/,requireAuth,(req,res)=>{
  res.sendFile(req.params[0],{root:salonRoot,dotfiles:'deny'});
 });
+const ownerTargets=[()=>webProfiles.ownerTargets('web')];
 for (const account of tgAccounts) {
  const prefix='/api/telegram/accounts/'+account.key, TG_DATA_DIR=account.data;
  const TG_DEFAULTS_FILE=path.join(TG_DATA_DIR,'settings.json'),tgThinking=new ChatThinking(path.join(TG_DATA_DIR,'chat-thinking.json'));
@@ -658,8 +663,13 @@ for (const account of tgAccounts) {
    room={socket:path.join(account.inspection,'curvelab-profiles.sock'),peer:curvePeer,users,link:curveWindow?.approve};
   }
  }
- app.use(account===originalAccount?[prefix+'/profiles','/api/conversation-profiles']:prefix+'/profiles', requireAuth, createConversationProfiles({
+ const profiles=createConversationProfiles({
+  ownerSocket:privatePanel&&account===originalAccount?path.join(account.inspection,'curvelab-profiles.sock'):undefined,
+  ownerReceipt:privatePanel&&account===originalAccount?createRoomSettingsWriter(()=>ownerTargets.flatMap(list=>list()),()=>catalog.find(e=>e.id==='piwep')?.chatId??null):undefined,
   directory: TG_DATA_DIR, catalog, bound:account!==originalAccount, room,
+  projectTasks: privatePanel && account===originalAccount ? {directory:account.inspection, owner:hasOwnerSession} : undefined,
+  development:privatePanel?{directory:account.inspection,account:account.key,identity:()=>tgIdentity(account),owner:hasOwnerSession,
+    provisioned:scope=>{try{const s=fs.lstatSync(path.join('/srv/nikita-projects/nikita/versions',scope));return s.isDirectory()&&s.uid===0&&!(s.mode&0o022);}catch{return false;}}}:undefined,
   // Both account views expose the same owner Web profile, not account-scoped settings.
   web: {
     describe: () => { const { data, entry, ...view } = webProfiles.readWeb(); return view; },
@@ -697,7 +707,9 @@ for (const account of tgAccounts) {
       replyMode: privateConversation ? 'all' : modes[String(entry.chatId)] || 'mention_reply',
       memoryEpoch: saved.memoryEpoch || 'initial', memoryResetAt: saved.memoryResetAt || 0 };
   }
-}));
+ });
+ ownerTargets.push(()=>profiles.ownerTargets(account.key));
+ app.use(account===originalAccount?[prefix+'/profiles','/api/conversation-profiles']:prefix+'/profiles',requireAuth,profiles);
 }
 // Each native document still passes the original owner gate. Only top-level browser
 // navigations use the two-screen host; readers, embedded clients and APIs stay native.

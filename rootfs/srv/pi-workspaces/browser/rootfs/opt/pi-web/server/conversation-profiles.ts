@@ -16,7 +16,7 @@ export type Profile = {
 type CatalogEntry = {
   id: string; label: string; chatId: number | null; chatIds?: number[];
   kind?: 'group' | 'private' | 'private_default' | 'web'; tailKey: string;
-  backgroundLimit?: number; enabledKey?: string;
+  backgroundLimit?: number; enabledKey?: string; development?: boolean;
 };
 const windows = [['personOn', 'personLimit'], ['groupOn', 'memoryLimit'], ['backgroundOn', 'backgroundLimit']] as const;
 function panelSettings(settings: Profile, entry: CatalogEntry) {
@@ -46,9 +46,13 @@ export function createConversationProfiles(options: {
   models: () => string[]; thinking: (model: string) => Promise<{ levels: string[]; level: string }>;
   notice?: (entry: CatalogEntry) => string;
   room?: RoomGrant;
+  ownerReceipt?: (ticket:string)=>Promise<object>; ownerSocket?:string;
+  ownerWebSave?: (revision:number,patch:unknown)=>Promise<unknown>;
   file?: string;
   legacyWeb?: boolean;
   webCompatibility?: (legacy: object) => Record<string, unknown>;
+  projectTasks?: { directory: string; owner: (req: any) => boolean };
+  development?: { directory:string; account:string; identity:()=>number|null; owner:(req:any)=>boolean; provisioned?:(scope:string)=>boolean };
   webRoot?: { available: boolean; read: () => boolean };
   web?: { describe: () => any; thinking: (model: string) => Promise<{levels: string[]; level: string}>;
     save: (revision: number, patch: unknown) => Promise<unknown>;
@@ -83,6 +87,25 @@ export function createConversationProfiles(options: {
       return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null;
     }
   };
+  // Original, single-peer groups only. The Telegram worker can read, not write, this directory.
+  const gateFile = (entry: CatalogEntry) => options.projectTasks && !options.bound &&
+    ['piwep','curvelab'].includes(entry.id) && (!entry.kind || entry.kind === 'group') &&
+    Number.isSafeInteger(entry.chatId) && entry.chatId! < 0 && (!entry.chatIds || entry.chatIds.every(id => id === entry.chatId))
+    ? path.join(options.projectTasks.directory, 'task-gate.' + entry.id + '.' + entry.chatId) : null;
+  function developmentFile(entry: CatalogEntry) {
+    const d=options.development, peer=entry.chatId, accountId=d?.identity();
+    // Only the deployment catalog enrolls a profile. A saved setting, label, or shared DM default never enrolls one.
+    if (!d || (!d.provisioned && !options.catalog.some(e=>e.id===entry.id && e.development===true)) || !/^[a-z][a-z0-9_-]{0,79}$/.test(d.account)
+        || !/^[a-z][a-z0-9_-]{0,79}$/.test(entry.id) || !Number.isSafeInteger(accountId) || !(accountId!>0)
+        || !Number.isSafeInteger(peer) || !peer || (entry.kind==='private' ? peer<0 : (entry.kind && entry.kind!=='group') || peer>0)
+        || entry.chatIds?.some(id=>id!==peer)) return null;
+    const key=crypto.createHash('sha256').update(JSON.stringify(['telegram',d.account,accountId,entry.id,peer])).digest('hex');
+    if(d.provisioned&&!d.provisioned('profile-'+key))return null;
+    return path.join(d.directory,'develop.profile-'+key);
+  }
+  const gateOpen = (file: string) => {
+    try { return /^[0-9a-f]{32}$/.test(fs.readFileSync(file, 'utf8')); } catch { return false; }
+  };
   const settingsFor = (data: ReturnType<typeof read>, entry: CatalogEntry): Profile => panelSettings({
     personLimit: 0, textOutput: false, voiceOutput: false, piOn: false, customOn: true, baseOn: true, toolsOn: true,
     basePrompt: options.basePrompt(), ...(data.profiles[entry.id] || options.defaults(entry)),
@@ -93,6 +116,8 @@ export function createConversationProfiles(options: {
     kind: entry.kind || 'group', notice: options.notice?.(entry) || '', independent: !!data.profiles[entry.id],
     ...(entry.kind === 'web' ? { rootAvailable: options.webRoot?.available === true } : {}),
     ...(entry.kind === 'web' ? { revision: data.revision } : {}), settings: settingsFor(data, entry),
+    ...(gateFile(entry) ? { projectTaskGate: gateOpen(gateFile(entry)!) } : {}),
+    ...(developmentFile(entry) ? { developmentOn:gateOpen(developmentFile(entry)!) } : {}),
   });
   const view = (data: ReturnType<typeof read>) => ({
     addressingNames: addressingNames(), title: options.title, revision: data.revision,
@@ -219,8 +244,8 @@ export function createConversationProfiles(options: {
     publish({...data,revision,profiles:{...data.profiles,[entry.id]:next},curvelabHistory:[...history,change].slice(-30)});
     return {changed:true,revision,keys};
   }
-  if (options.room) {
-    const socket = options.room.socket;
+  const socket=options.room?.socket||options.ownerSocket;
+  if (socket) {
     // The existing inspection runtime dir is setgid pi-nikita and not writable by the group.
     // No HTTP route or owner session is granted to the bot.
     fs.rmSync(socket,{force:true});
@@ -228,9 +253,11 @@ export function createConversationProfiles(options: {
       const chunks:Buffer[]=[]; let bytes=0;
       s.setTimeout(3000,()=>s.destroy()); s.on('error',()=>s.destroy());
       s.on('data',b=>{bytes+=b.length;if(bytes>96*1024)s.destroy();else chunks.push(b);});
-      s.on('end',()=>{
+      s.on('end',async()=>{
         let answer;
-        try { answer=roomRequest(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+        try { const request=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          answer=options.ownerReceipt && plain(request) && Object.keys(request).length===1 && Object.hasOwn(request,'ownerReceipt')
+            ? await options.ownerReceipt(request.ownerReceipt) : roomRequest(request); }
         catch(e) { answer={error:(e as Error).message.slice(0,200)}; }
         s.end(JSON.stringify(answer)+'\n');
       });
@@ -254,6 +281,8 @@ export function createConversationProfiles(options: {
       }
       if (!entry || entry.kind==='private_default' || id!==null && ((entry.kind==='group')!==(id<0))) throw Error('Peer type does not match profile.');
       if (id!==null && list.some(e=>e.id!==entry!.id && e.chatId===id)) throw Error('Peer is already bound in this account.');
+      if (entry.chatId!==id) for (const file of [developmentFile(entry),developmentFile({...entry,chatId:id,chatIds:id?[id]:[]})])
+        if (file) fs.rmSync(file,{force:true}); // Rebinding never carries an active grant, even when a peer returns.
       d.bindings={...(d.bindings||{}),[entry.id]:id}; d.revision++; publish(d); res.json(view(d));
     } catch(e) { res.status(400).json({error:(e as Error).message}); }
   });
@@ -299,6 +328,19 @@ export function createConversationProfiles(options: {
       }
       const entry = entries(read()).find(item => item.id === req.params.id);
       if (!entry) return res.status(404).json({ error: 'Unknown conversation' });
+      if (req.body.action === 'projectTaskGate' || req.body.action === 'developmentGate') {
+        const dev=req.body.action==='developmentGate';
+        const file=dev?developmentFile(entry):gateFile(entry), access=dev?options.development:options.projectTasks, value=req.body.value;
+        if (!file || !access?.owner(req)) return res.sendStatus(403);
+        if (!req.is('application/json') || typeof value !== 'boolean') return res.sendStatus(400);
+        if (!value) fs.rmSync(file, {force:true});
+        else if (!gateOpen(file)) {
+          const token = crypto.randomBytes(16).toString('hex'), tmp = file + '.' + token;
+          try { fs.writeFileSync(tmp, token, {mode:0o640,flag:'wx'}); fs.chmodSync(tmp,0o640); fs.renameSync(tmp,file); }
+          finally { fs.rmSync(tmp,{force:true}); }
+        }
+        return res.json(view(read()));
+      }
       let next: Profile | undefined;
       let inherited: Profile | undefined;
       if (req.body.action === 'save') next = await validate(req.body.settings, entry);
@@ -338,5 +380,28 @@ export function createConversationProfiles(options: {
       res.json(view(updated));
     } catch (error) { res.status(error instanceof ProfileConflict ? 409 : 400).json({ error: (error as Error).message }); }
   });
-  return Object.assign(router, { readWeb, saveWeb, webThinking });
+  function ownerTargets(account:string) {
+    return entries(read()).filter(e=>e.kind==='web'||(e.chatId&&(!e.chatIds||e.chatIds.every(id=>id===e.chatId)))).map(e=>({
+      names:[e.label,e.id,account+'/'+e.id,...(e.chatId?[String(e.chatId)]:[])],
+      async change(r:any){
+        const data=read(),entry=entries(data).find(x=>x.id===e.id&&x.chatId===e.chatId);
+        if(!entry)throw Error('Chat binding changed');
+        if(r.operation==='read')return {revision:data.revision}; // Do not disclose private settings in a group.
+        const fields=[...roomFields,'textOutput','voiceOutput','voicePreset','model','thinking','piOn','toolsOn'];
+        if(!plain(r.patch)||!Object.keys(r.patch).length||Object.keys(r.patch).some(k=>!fields.includes(k)))throw Error('Only ordinary profile settings are editable');
+        if(data.revision!==r.revision)throw Error('Settings changed; read again');
+        if(entry.kind==='web'){
+          if(!options.ownerWebSave)throw Error('Canonical Web writer unavailable');
+          await options.ownerWebSave(r.revision,r.patch);return {changed:true,revision:r.revision+1,keys:Object.keys(r.patch)};
+        }
+        const {memoryEpoch,memoryResetAt,root,...ordinary}=settingsFor(data,entry);
+        if(Object.hasOwn(r.patch,'memory') && windows.some(([on])=>on in ordinary))throw Error('Use the individual group memory windows');
+        const saved=await validate({...ordinary,...r.patch},entry);
+        if(read().revision!==r.revision||r.until<=Math.floor(Date.now()/1000))throw Error('Settings receipt expired or concurrent edit');
+        publish({...data,revision:data.revision+1,profiles:{...data.profiles,[entry.id]:{...saved,memoryEpoch,memoryResetAt}}});
+        return {changed:true,revision:data.revision+1,keys:Object.keys(r.patch)};
+      }
+    }));
+  }
+  return Object.assign(router, { readWeb, saveWeb, webThinking, ownerTargets });
 }

@@ -1,0 +1,18 @@
+[Unit]
+Description=Verify the selected Nikita projections before admitting any component
+After=local-fs.target
+RequiresMountsFor=/var/lib/nikita-checked
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -IBS /var/lib/nikita-checked/checked_restart_entry.py --verify-boot
+WorkingDirectory=/var/lib/nikita-checked
+User=root
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+TimeoutStartSec=5min
