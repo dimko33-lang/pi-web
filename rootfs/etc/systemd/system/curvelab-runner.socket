@@ -5,6 +5,6 @@ ListenStream=/run/curvelab-runner.sock
 SocketUser=pi-nikita
 SocketMode=0600
 Accept=yes
-MaxConnections=4
+MaxConnections=7
 [Install]
 WantedBy=sockets.target

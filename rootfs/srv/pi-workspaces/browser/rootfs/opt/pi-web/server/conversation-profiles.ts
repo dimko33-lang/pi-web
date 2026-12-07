@@ -380,14 +380,18 @@ export function createConversationProfiles(options: {
       res.json(view(updated));
     } catch (error) { res.status(error instanceof ProfileConflict ? 409 : 400).json({ error: (error as Error).message }); }
   });
-  function ownerTargets(account:string) {
-    return entries(read()).filter(e=>e.kind==='web'||(e.chatId&&(!e.chatIds||e.chatIds.every(id=>id===e.chatId)))).map(e=>({
-      names:[e.label,e.id,account+'/'+e.id,...(e.chatId?[String(e.chatId)]:[])],
+  function ownerTargets(account:string,currentAccount=false) {
+    return entries(read()).map(e=>({
+      key:account+'/'+e.id,primary:currentAccount,
+      names:[e.label,e.id,account+'/'+e.id,...new Set([e.chatId,...(e.chatIds||[])].filter(id=>id&&Number.isSafeInteger(id)).map(String))],
+      // A shared, multi-peer or unbound entry is selectable by name, never inferred as the current chat.
+      peer:currentAccount&&e.chatId&&(!e.chatIds||e.chatIds.every(id=>id===e.chatId))?e.chatId:undefined,
       async change(r:any){
         const data=read(),entry=entries(data).find(x=>x.id===e.id&&x.chatId===e.chatId);
         if(!entry)throw Error('Chat binding changed');
-        if(r.operation==='read')return {revision:data.revision}; // Do not disclose private settings in a group.
-        const fields=[...roomFields,'textOutput','voiceOutput','voicePreset','model','thinking','piOn','toolsOn'];
+        const current=!r.target;
+        if(r.operation==='read')return {revision:data.revision,settings:own(settingsFor(data,entry),Object.keys(roomText))};
+        const fields=current?Object.keys(roomText):[...roomFields,'textOutput','voiceOutput','voicePreset','model','thinking','piOn','toolsOn'];
         if(!plain(r.patch)||!Object.keys(r.patch).length||Object.keys(r.patch).some(k=>!fields.includes(k)))throw Error('Only ordinary profile settings are editable');
         if(data.revision!==r.revision)throw Error('Settings changed; read again');
         if(entry.kind==='web'){

@@ -1,11 +1,12 @@
 """Shared Telegram final/tool delivery; no provider or prompt dependencies."""
 import asyncio
 from contextlib import asynccontextmanager
+import io
 import logging
 import re
 from telethon import errors, functions
 from telethon.tl.types import MessageEntityBlockquote, SendMessageCancelAction, SendMessageTypingAction
-from rich_replies import article_parts, send_article_reply, _math_markdown
+from rich_replies import article_parts, collapsed_markdown, send_article_reply, _math_markdown
 from telegram_blocks import message_parts, verify_blocks, units, _clip_entities
 
 
@@ -113,7 +114,8 @@ class DeliveryUncertain(RuntimeError):
     """A send was attempted: never replay the answer or its prefix automatically."""
 
 
-async def deliver_reply(client, chat_id, source_id, text, *, force_article=False, receipts=None):
+async def deliver_reply(client, chat_id, source_id, text, *, force_article=False, collapsed=False,
+                        receipts=None, allow_publication=True):
     def confirmed(mid):
         if receipts is not None: receipts.append(mid)
         return mid
@@ -121,25 +123,47 @@ async def deliver_reply(client, chat_id, source_id, text, *, force_article=False
         raise ValueError('A genuine incoming Telegram message ID is required')
     from public_site import allowed_destination, should_publish, publish, link_message
     from conversation_profiles import CURVELAB_CHAT_ID, SALON_CHAT_ID
-    if chat_id == CURVELAB_CHAT_ID and (force_article or units(text) > 3900 or should_publish(chat_id, text)):
-        # Keep the whole answer on Telegram. Split only at safe Markdown boundaries.
-        # The native sender can attach a rejected part as Markdown; never give it a Notes publisher.
-        from showcase_reply import deliver_showcase
-        parts = article_parts(text, force=True) or [text]
+    from showcase_reply import ARTICLE_REJECTED, VISUAL, deliver_showcase, format_refusal
+    long_reply = units(text) > 3900
+    visual = bool(VISUAL.search(text))
+
+    async def send_collapsed():
         try:
-            for part in parts:
-                last_id = confirmed(await deliver_showcase(client, chat_id, source_id, part, force_article=True))
+            try:
+                mid = await send_article_reply(client, chat_id, source_id, collapsed_markdown(text))
+            except errors.BadRequestError as exc:
+                if not format_refusal(exc, ARTICLE_REJECTED):
+                    raise
+                # Telegram explicitly rejected the rich format or its size. Keep the
+                # complete Markdown and LaTeX in one private, source-bound attachment.
+                log.info('Telegram rejected collapsed Rich Message (%s); retaining Markdown', type(exc).__name__)
+                document = io.BytesIO(text.encode('utf-8'))
+                document.name = 'reply.md'
+                sent = await client.send_file(chat_id, document, reply_to=source_id, force_document=True)
+                mid = getattr(sent, 'id', None)
+            if type(mid) is not int or mid <= 0:
+                raise DeliveryUncertain('No confirmed Rich Message delivery; not resending')
+            return confirmed(mid)
+        except DeliveryUncertain:
+            raise
+        except Exception as exc:
+            raise DeliveryUncertain('Rich Message delivery failed or is uncertain; not resending') from exc
+
+    if collapsed or (long_reply and not visual):
+        return await send_collapsed()
+    if chat_id == CURVELAB_CHAT_ID and (force_article or long_reply or should_publish(chat_id, text)):
+        try:
+            return confirmed(await deliver_showcase(client, chat_id, source_id, text, force_article=True))
         except Exception as exc:
             raise DeliveryUncertain('CurveLab reply delivery failed or is uncertain; not resending') from exc
-        return last_id
     if chat_id == SALON_CHAT_ID:
         from showcase_reply import deliver_showcase
         async def notes_link(peer, source, answer):
             return link_message(answer, await publish(peer, source, answer))
         return confirmed(await deliver_showcase(client, chat_id, source_id, text, force_article=force_article,
-                                      notes=notes_link if allowed_destination(chat_id) else None))
+                                      notes=notes_link if allow_publication and allowed_destination(chat_id) else None))
     # Native Telegram article formatting is not a request to publish a web page.
-    if should_publish(chat_id, text):
+    if allow_publication and should_publish(chat_id, text):
         # Publication/read-back happens BEFORE attempting Telegram. A web failure
         # can safely retain the existing in-chat route; a send failure cannot.
         try:
@@ -156,12 +180,14 @@ async def deliver_reply(client, chat_id, source_id, text, *, force_article=False
                 return confirmed(message_id)
             except Exception as exc:
                 raise DeliveryUncertain('Public answer link delivery uncertain; not resending') from exc
-    collapsed = prose_parts(text)
-    parts = [] if collapsed else (article_parts(text, force=force_article or units(text) > 3900) or [])
+    if long_reply:
+        return await send_collapsed()
+    prose = prose_parts(text)
+    parts = [] if prose else (article_parts(text, force=force_article) or [])
     last_id = None
     try:
-        if collapsed:
-            for body, entities in collapsed:
+        if prose:
+            for body, entities in prose:
                 sent = await client.send_message(chat_id, body, reply_to=source_id,
                     parse_mode=None, formatting_entities=entities, link_preview=False)
                 last_id = getattr(sent, 'id', None)

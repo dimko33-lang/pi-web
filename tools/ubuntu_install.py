@@ -4,7 +4,7 @@ import argparse, fcntl, grp, hashlib, http.client, json, os, platform, pwd, re, 
 from pathlib import Path as P
 from install_config import APP,B,DATA,META,RELEASE,STATE,TG,VERSION,catalog,domain_name,new_instance,seeds
 from prepare import REPO,bindings,load,stage,verify
-from pack_release import selected
+from pack_release import CHECKED_CORE, selected
 from prepare_room import prepare_room
 
 S=P(STATE); CL='/srv/nikita-projects/curvelab'; ROOM='/srv/nikita-projects/nikita'; NODE='v22.23.4'; ENV={**os.environ,'PATH':'/opt/node22/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin','DEBIAN_FRONTEND':'noninteractive','PIP_DISABLE_PIP_VERSION_CHECK':'1','npm_config_update_notifier':'false'}
@@ -44,6 +44,7 @@ def preflight():
     if shutil.disk_usage('/').free<18*1024**3:raise ValueError('At least 18 GiB free on the root volume required')
     reserved=[RELEASE,CL,PREVIEW_LIB,SHARED_LIB,'/srv/pi-workspaces','/srv/nikita-projects','/root/PiWebRuntime','/etc/nginx','/etc/letsencrypt','/etc/pi-web-instance','/usr/local/bin/node','/usr/local/bin/pi','/var/lib/docker','/etc/curvelab-editor.env']
     manifest=load(META/'source.json');reserved += ['/'+k.split('/')[0]+'/'+k.split('/')[1] for k in manifest['files'] if k.startswith('opt/') and '@@' not in k];reserved+=['/opt/node22','/opt/nikita-web-venv','/opt/nikita-web-browsers','/opt/pi-browsers'];reserved+=['/'+k for k in (*manifest['files'],*manifest['links']) if '@@' not in k]
+    reserved += ['/var/lib/pi-core-review','/var/lib/pi-core-decisions',*('/'+name for name in CHECKED_CORE if name.startswith('etc/'))]
     reserved += ['/var/lib/pi-telegram-accounts','/usr/local/lib/pi-telegram','/usr/local/lib/pi-owner-auth','/var/lib/curvelab-sandbox','/var/lib/pi-browser-admin','/var/lib/nikita-home-save','/etc/pi-web-speech','/opt/nikita-circle-reserve','/etc/curvelab-route','/var/lib/nikita-publications','/var/lib/nikita-salon-history','/var/lib/nikita-salon-piwep','/var/lib/nikita-science','/var/lib/nikita-image']
     reserved += [str(p) for pattern in ('/opt/pi-web-*','/var/lib/nikita-*','/var/www/pi-web-*','/home/*/PiWebRuntime','/etc/systemd/system/*nikita*','/etc/systemd/system/pi-web-*') for p in P('/').glob(pattern[1:])]
     collisions=sorted(set(p for p in reserved if os.path.lexists(p)))
@@ -57,7 +58,7 @@ def preflight():
 
 def packages():
     run('systemctl','mask','--runtime','nginx.service')
-    run('apt-get','update');run('apt-get','install','-y','nginx','certbot','docker.io','python3-venv','rsync','acl','sudo','bubblewrap','polkitd','e2fsprogs','ca-certificates','curl','openssl','iproute2','nftables','build-essential','python3-dev','libvulkan1','git','xz-utils');run('systemctl','unmask','--runtime','nginx.service');run('systemctl','disable','--now','nginx');run('systemctl','enable','--now','docker')
+    run('apt-get','update');run('apt-get','install','-y','nginx','certbot','docker.io','python3-venv','rsync','acl','sudo','bubblewrap','polkitd','e2fsprogs','ca-certificates','curl','openssl','iproute2','nftables','build-essential','python3-dev','libvulkan1','libllvm18','libclang-cpp18','git','xz-utils','zstd');run('systemctl','unmask','--runtime','nginx.service');run('systemctl','disable','--now','nginx');run('systemctl','enable','--now','docker')
 
 def accounts():
     if not any(g.gr_name=='pi-tools' for g in grp.getgrall()):run('groupadd','--system','pi-tools')
@@ -156,6 +157,23 @@ def init_state(cfg):
     run('setfacl','-m','u:pi-browser:r--',TG+'/working-rules.md');run('setfacl','-Rm','u:pi-browser:rwX',DATA);run('setfacl','-m','d:u:pi-browser:rwx,d:u:pi-nikita:rwx',DATA)
     run('setfacl','-m','u:pi-nikita:r--,u:pi-tg-dim:r--','/etc/pi-web-instance/telegram-accounts.json');run('setfacl','-m','u:pi-browser:r--',dp+'/working-rules.md');run('setfacl','-m','d:u::rwx,d:g::r-x,d:o::---',dp+'/data')
     run('visudo','-cf','/etc/sudoers.d/pi-browser-launch')
+    prepare_core()
+
+def prepare_core():
+    control=P('/var/lib/nikita-checked')
+    if (control/'pair.json').exists() or (control/'versions/core/selection.json').exists():
+        raise ValueError('Existing checked generations are not fresh-install state')
+    directory(control,0o700)
+    for suffix in ('versions/core/generations','versions/core/spent','payload','projections','private'):
+        directory(control/suffix,0o700)
+    directory('/var/lib/pi-core-review',0o750,'root','pi-browser')
+    directory('/var/lib/pi-core-review/receipts',0o750,'root','pi-browser')
+    directory('/var/lib/pi-core-decisions',0o700,'pi-browser','pi-browser')
+    write(control/'private/config.py',(P(TG)/'config.py').read_bytes(),0o600)
+    reader='srv/pi-workspaces/browser/rootfs/opt/pi-web/server/core-review.ts'
+    write(control/'candidate'/reader,(P('/')/reader).read_bytes(),0o644)
+    for name in sorted(CHECKED_CORE,key=lambda n:'/system-generators/' in n):
+        write(P('/')/name,(REPO/'deployment/checked-core'/name).read_bytes(),0o755 if '/system-generators/' in name else 0o644)
 
 def check_preview_extensions(cli):
     # Use the real Pi loader under the service UIDs, with no creds, state, or network.
@@ -287,7 +305,9 @@ def activate(cfg,v):
     init_workshop()
     prepare_room(cfg, ROOM)
     enabled=[sub(n,v) for n,state in load(META/'platform.json')['unitStates'].items() if state=='enabled' and n not in DEFER]
-    run('systemctl','daemon-reload');run('systemctl','enable','--now',*enabled);health(cfg,False);run('systemctl','enable','--now','nginx');health(cfg,True)
+    run('systemctl','daemon-reload');run('systemctl','enable','nikita-restart.service')
+    run('systemctl','enable','--now','nikita-restart.path',*enabled);health(cfg,False);run('systemctl','enable','--now','nginx');health(cfg,True)
+    assert run('systemctl','is-active','nikita-checked-boot.service',out=True).strip()=='active'
     for n in enabled:run('systemctl','is-active','--quiet',n)
     for host,path,allowed in [(v['EDITOR_HOST'],'/',('404',)),(v['SITE_HOST'],'/nikita/data/index.json',('401','403')),(v['PANEL_HOST'],'/api/project/download/source',('401','403'))]:
         status=run('curl','-sS','--noproxy','*','--max-time','8','--cacert','/etc/letsencrypt/live/pi-web-instance/fullchain.pem','--resolve',host+':443:127.0.0.1','-o','/dev/null','-w','%{http_code}','https://'+host+path,out=True)

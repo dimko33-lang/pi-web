@@ -4,12 +4,12 @@ from pathlib import Path
 from layout import HERE,E,P,T,U,STORE,DIRS,entries,read_tar,version_store,materialize,audit_payload,sha,v
 from projection import unit_text,mounts
 import boot_select as boot
-CONTROL=Path('/var/lib/nikita-checked');REVIEW=Path('/run/pi-core-review');DECISIONS=Path('/run/pi-core-decisions');CRED=CONTROL/'private/config.py';UNITS=('curvelab-runner@.service','pi-nikita.service','tg-agent.service');MANAGED='98-nikita-checked.conf'
+CONTROL=Path('/var/lib/nikita-checked');REVIEW=Path('/var/lib/pi-core-review');DECISIONS=Path('/var/lib/pi-core-decisions');CRED=CONTROL/'private/config.py';UNITS=('curvelab-runner@.service','pi-nikita.service','tg-agent.service');MANAGED='98-nikita-checked.conf'
 
 def command(*args,timeout=45):return subprocess.check_output(args,text=True,timeout=timeout,stdin=subprocess.DEVNULL).strip()
 def prop(unit,key):return command('/usr/bin/systemctl','show',unit,'-p',key,'--value')
 def pair():return json.loads((HERE/'pair.json').read_bytes())
-def launch_id():return v.digest({n:sha(HERE/n) for n in ('site_update.py','projection.py','layout.py','portal.py','checked_restart_entry.py','updater.conf','boot_select.py','bridge_probe.py','boot-guard.conf','nikita-checked-boot.service','nikita-restart.path','candidate/usr/local/lib/pi-tools/checked_versions.py')})
+def launch_id():return v.digest({n:sha(HERE/n) for n in ('site_update.py','projection.py','layout.py','portal.py','checked_restart_entry.py','updater.conf','boot_select.py','bridge_probe.py','boot-guard.conf','nikita-checked-boot.service','nikita-restart.path','candidate/usr/local/lib/pi-tools/checked_versions.py','candidate'+str(P/'server/core-review.ts'))})
 def root_directory(p):
  for parent in (p,*p.parents):
   s=parent.lstat();assert stat.S_ISDIR(s.st_mode) and s.st_uid==0 and not s.st_mode&0o022,parent
@@ -58,12 +58,13 @@ def check_loaded_config(key):
 
 def verify_boot():
  # No service restarts or journal commit in this dependency: consumers must not wait for their own health probe.
- s=version_store();state=s.state();key=state['pending']['before'] if state['pending'] else state['active']
- if boot.current()=='unattached':
-  assert not state['pending'] and state['previous'] is None and key==pair()['base'] and not any((s.root/'spent').iterdir())
+ selected=boot.current()
+ if selected=='unattached':
   assert boot.data(boot.EARLY/boot.READY)==b'NIKITA_CHECKED_GENERATION=unattached\n'
   for u in UNITS:assert not (boot.EARLY/(u+'.d')/boot.CONF).exists()
   return {'admitted':'unattached'}
+ s=version_store();state=s.state();key=state['pending']['before'] if state['pending'] else state['active']
+ assert selected==key
  s.verified(key);audit_payload(key,physical(key));check_loaded_config(key);return {'admitted':key}
 
 def select_inputs(state,key):
@@ -79,7 +80,7 @@ def project(key):
  command('/usr/bin/systemctl','daemon-reload');check_loaded_config(key);command('/usr/bin/systemctl','restart','pi-nikita.service','tg-agent.service',timeout=120)
  return live_probe(key)
 
-def live_probe(key):
+def live_probe(key, *, existing=False):
  root=physical(key);gen=version_store().root/'generations'/key
  deadline=time.monotonic()+50;last='startup'
  while time.monotonic()<deadline:
@@ -87,18 +88,24 @@ def live_probe(key):
    for u in ('pi-nikita.service','tg-agent.service'):
     last=u+': loaded mounts';pid=int(prop(u,'MainPID'));assert pid>1;proc=Path('/proc')/str(pid);assert (proc/'exe').samefile(root/('usr/bin/python3.12' if u=='tg-agent.service' else 'opt/node22/bin/node'))
     ro={line.split()[4] for line in (proc/'mountinfo').read_text().splitlines() if 'ro' in line.split()[5].split(',')};assert all((proc/'root'/dst.lstrip('/')).samefile(src) and dst in ro for src,dst in mounts(u,root,gen))
-   last='Telegram startup records';tgpid=int(prop('tg-agent.service','MainPID'));log=command('/usr/bin/journalctl','-u','tg-agent.service','_PID='+str(tgpid),'--no-pager','-o','cat');assert 'Runtime=pi-private-sessions' in log and 'LightCone polling ready' in log
-   # A 0600 socket intentionally denies this capability-limited UID 0. PID 1 runs the fixed protocol probe as the socket owner, and only admits a successful post-start job.
-   last='bridge post-start result';post=prop('tg-agent.service','ExecStartPost');assert re.search(r'argv\[\]=/usr/bin/python3 -IBS /run/nikita-checked-bridge\.py ; ignore_errors=no ;[^}]*code=exited ; status=0',post),post
-   proc=Path('/proc')/str(tgpid);assert (proc/'root/run/nikita-checked-bridge.py').samefile(HERE/'bridge_probe.py');s=(E/'agent-bridge.sock').lstat();assert stat.S_ISSOCK(s.st_mode) and s.st_uid==pwd.getpwnam('pi-nikita').pw_uid and stat.S_IMODE(s.st_mode)==0o600
-   assert prop('tg-agent.service','ActiveState')=='active' and int(prop('tg-agent.service','MainPID'))==tgpid
+   last='Telegram startup records';tgpid=int(prop('tg-agent.service','MainPID'));log=command('/usr/bin/journalctl','-u','tg-agent.service','_PID='+str(tgpid),'--no-pager','-o','cat');assert 'Runtime=pi-private-sessions' in log
+   # PID 1 runs the mandatory protocol probe as the owner of the 0600 socket.
+   last='bridge post-start result';post=prop('tg-agent.service','ExecStartPost')
+   assert re.search(r'argv\[\]=/usr/bin/python3 -IBS /run/nikita-checked-bridge\.py ; ignore_errors=no ;',post),post
+   # A daemon-reload may discard the command result of an already admitted process.
+   # Accept that exact reset only for a running base with its measured probe still mounted.
+   reset=existing and re.search(r'pid=0 ; code=\(null\) ; status=0/0\s*}',post)
+   assert re.search(r'code=exited ; status=0(?:/0)?\s*}',post) or reset,post
+   proc=Path('/proc')/str(tgpid);assert '/run/nikita-checked-bridge.py' in ro and (proc/'root/run/nikita-checked-bridge.py').samefile(HERE/'bridge_probe.py');s=(E/'agent-bridge.sock').lstat();assert stat.S_ISSOCK(s.st_mode) and s.st_uid==pwd.getpwnam('pi-nikita').pw_uid and stat.S_IMODE(s.st_mode)==0o600
+   assert prop('tg-agent.service','ActiveState')=='active' and prop('tg-agent.service','SubState')=='running' and prop('tg-agent.service','Result')=='success' and int(prop('tg-agent.service','MainPID'))==tgpid
    last='panel HTTP probe';conn=http.client.HTTPConnection('127.0.0.1',5670,timeout=2);conn.request('GET','/api/telegram/accounts');assert conn.getresponse().status==401;conn.close();return True
   except (OSError,ValueError,AssertionError,subprocess.SubprocessError):time.sleep(1)
  print('Checked health not confirmed:',last,file=sys.stderr,flush=True);return False
 
-def baseline():
+def unattached_baseline(gen):
  from portal import files
- s=version_store();a=pair()['base'];gen=s.root/'generations'/a;portal=files()
+ # The portable panel already ships the review UI, unlike the historical retrofit.
+ portal=files() if (HERE/'before').is_dir() else {}
  for p in (gen/'code').rglob('*'):
   if p.is_file():
    actual=Path('/')/p.relative_to(gen/'code');assert not actual.is_symlink() and actual.is_file() and sha(actual)==sha(p),actual
@@ -119,6 +126,23 @@ def baseline():
   name=arc.name.split('.')[0]
   if name in DIRS:
    root=DIRS[name];assert names=={root,*root.rglob('*')},'Live dependency member list changed: '+name
+
+
+def loaded_baseline():
+ # On a repeat update the original host files are not what the worker executes.
+ s=version_store();a=pair()['base'];state=s.state()
+ assert state['active']==a and state['pending'] is None, 'Review base is no longer the active generation'
+ s.verified(a)
+ if boot.current()=='unattached':
+  unattached_baseline(s.root/'generations'/a)
+ else:
+  assert boot.current()==a, 'Unexpected selected runtime'
+  audit_payload(a,physical(a));check_loaded_config(a)
+  assert live_probe(a,existing=True), 'Cannot verify loaded review base'
+
+
+def baseline():
+ loaded_baseline()
  assert all(boot.data(drop(u))==boot.data(HERE/'boot-guard.conf') for u in UNITS),'Boot interlock missing or changed'
  assert boot.data(Path('/etc/systemd/system-generators/nikita-checked'))==boot.data(HERE/'boot_select.py')
  assert boot.data(U/'nikita-checked-boot.service')==boot.data(HERE/'nikita-checked-boot.service')
@@ -137,24 +161,32 @@ def baseline():
 def dispatch(s,review,decisions,panel_uid,load,check_base):
  state=s.state()
  if state['pending']:return s.recover(load)
- r=json.loads(v.attested_file(review/'pending.json',s.writer_uid,48000));rid=v.digest(r)
- # Check authority evidence before any expensive deployment work, consume it atomically in apply_core.
- if not (decisions/(rid+'.ok')).exists():raise PermissionError('No owner approval')
+ raw=v.attested_file(review/'pending.json',s.writer_uid,48000);r=json.loads(raw);rid=hashlib.sha256(raw).hexdigest()
+ # Check authority evidence before deployment; consume this exact review under the selection lock.
+ if v.attested_file(decisions/(rid+'.ok'),panel_uid,64)!=rid.encode():raise PermissionError('No owner approval')
  if r.get('launcher')!=launch_id() or {'base':r.get('base'),'target':r.get('target')}!=pair():raise ValueError('Reviewed launcher or versions changed')
- check_base();return s.apply_core(r['base'],r['target'],review,decisions,panel_uid,load)
+ check_base();return s.apply_core(r['base'],r['target'],review,decisions,panel_uid,load,review_id=rid)
 
 def main():
  if os.geteuid()!=0 or HERE!=CONTROL:raise PermissionError('Protected deployment path required')
  root_directory(CONTROL);s=version_store();panel=pwd.getpwnam('pi-browser').pw_uid
+ if not os.path.lexists(s.statefile):
+  assert boot.current()=='unattached' and not os.path.lexists(REVIEW/'pending.json')
+  return {'status':'No checked pair staged'}
  if not s.state()['pending']:
-  try:pending=json.loads(v.attested_file(REVIEW/'pending.json',s.writer_uid,48000))
+  try:rid=hashlib.sha256(v.attested_file(REVIEW/'pending.json',s.writer_uid,48000)).hexdigest()
   except FileNotFoundError:return {'status':'No pending review'}
-  if not (DECISIONS/(v.digest(pending)+'.ok')).exists():return {'status':'Awaiting owner approval'}
+  if (s.root/'spent'/rid).is_file():return {'status':'Owner decision already consumed'}
+  if not (DECISIONS/(rid+'.ok')).exists():return {'status':'Awaiting owner approval'}
  def ready():
-  if not quiet():raise RuntimeError('Busy: no change')
-  baseline()
-  for key in pair().values():audit_payload(key,physical(key))
-  if not quiet():raise RuntimeError('Busy: no change')
+  # An authorized decision survives a busy turn, a service restart, and a reboot.
+  while True:
+   if hashlib.sha256(v.attested_file(REVIEW/'pending.json',s.writer_uid,48000)).hexdigest()!=rid:raise ValueError('Review replaced while waiting')
+   if not quiet():time.sleep(5);continue
+   baseline()
+   if boot.current()=='unattached':audit_payload(pair()['base'],physical(pair()['base']))
+   audit_payload(pair()['target'],physical(pair()['target']))
+   if quiet():break
  def load(key):
   # After a cold boot the guarded consumers may already be healthy on BEFORE. Confirm rather than restart them.
   st=s.state();p=st['pending']

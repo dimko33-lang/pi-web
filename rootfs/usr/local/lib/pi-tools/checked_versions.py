@@ -12,7 +12,6 @@ from pathlib import Path
 import re
 import stat
 import tempfile
-import time
 
 ID = re.compile(r'[0-9a-f]{64}')
 NAME = re.compile(r'[a-z][a-z0-9_-]{0,79}')
@@ -122,14 +121,15 @@ def attested_file(path, uid, max_bytes):
         return data
 
 
-def consume_core_decision(verified, decisions, spent, base, target, manifest, *, verifier_uid=0, panel_uid):
+def consume_core_decision(verified, decisions, spent, base, target, manifest, *, verifier_uid=0, panel_uid, review_id=None):
     # No action, bundle path, service, peer or scope is accepted from the browser.
     data=attested_file(verified/'pending.json',verifier_uid,48000); r=json.loads(data)
-    now=int(time.time()); review=hashlib.sha256(data).hexdigest()
-    if (r.get('scope')!='core' or manifest.get('scope')!='core' or r.get('base')!=base or r.get('target')!=target
+    review=hashlib.sha256(data).hexdigest()
+    if ((review_id is not None and review!=review_id) or r.get('scope')!='core' or manifest.get('scope')!='core'
+            or r.get('base')!=base or r.get('target')!=target
             or digest(manifest)!=target or any(r.get(k)!=v for k,v in manifest.items())
-            or any(not isinstance(r.get(k),str) or not ID.fullmatch(r[k]) for k in ('nonce','test','rollback'))
-            or any(type(r.get(k)) is not int for k in ('issued','expires')) or not r['issued']<=now<r['expires']<=r['issued']+600
+            or any(not isinstance(r.get(k),str) or not ID.fullmatch(r[k]) for k in ('nonce','test','rollback','launcher'))
+            or type(r.get('issued')) is not int or r['issued']<=0 or 'expires' in r
             or not isinstance(r.get('diff'),str) or not r['diff'].strip() or len(r['diff'].encode())>36000):
         raise PermissionError('No matching tested core review')
     # A digest-shaped string is not evidence. Require a real, verifier-owned receipt for both probes.
@@ -138,7 +138,8 @@ def consume_core_decision(verified, decisions, spent, base, target, manifest, *,
         identity={k:ev.get(k) for k in ('format','scope','platform','code','environment')}
         if (hashlib.sha256(raw).hexdigest()!=r[field] or identity['scope']!='core' or identity['format']!=1
                 or ev.get('kind')!=field or ev.get('base')!=base or ev.get('target')!=target
-                or ev.get('healthy') is not True or ev.get('loaded')!=loaded or digest(identity)!=loaded):
+                or ev.get('healthy') is not True or ev.get('loaded')!=loaded or digest(identity)!=loaded
+                or ev.get('launcher')!=r['launcher']):
             raise PermissionError('Missing functional test or rollback evidence for these exact versions')
     if attested_file(decisions/(review+'.ok'),panel_uid,64)!=review.encode():raise PermissionError('No matching owner decision')
     s=spent.lstat(); protected(s,verifier_uid)
@@ -220,11 +221,11 @@ class Versions:
             return healthy and (version==base or self.local_permitted(epoch,gate_dir,panel_uid))
         return self._switch(base,target,lambda *_:self.local_permitted(epoch,gate_dir,panel_uid),confirmed)
 
-    def apply_core(self, base, target, verified, decisions, panel_uid, reload_and_probe):
+    def apply_core(self, base, target, verified, decisions, panel_uid, reload_and_probe, *, review_id=None):
         if self.scope!='core': raise PermissionError('Shared core only')
         def authorize(scope, before, after, manifest):
             return consume_core_decision(verified, decisions, self.root/'spent', before, after, manifest,
-                                         verifier_uid=self.writer_uid, panel_uid=panel_uid)
+                                         verifier_uid=self.writer_uid, panel_uid=panel_uid, review_id=review_id)
         return self._switch(base,target,authorize,reload_and_probe)
 
     def _switch(self, base, target, authorize, reload_and_probe):

@@ -12,6 +12,7 @@ import secrets
 import sqlite3
 import socket
 import struct
+import sys
 import time
 from telethon import errors, functions, types
 from lightcone_archive import query as archive_query
@@ -19,7 +20,7 @@ from debri_archive import query as debri_archive_query
 from model_settings import (PANEL, selected_settings, personality_snapshot, memory_snapshot,
                             lightcone_replies_enabled, debri_replies_enabled)
 from recent_context import recent_prompt, recent_messages
-from turn_wait import collect_pi, PiIdleTimeout, reap_pi
+from turn_wait import collect_pi, PiIdleTimeout, reap_pi, __file__ as pi_runner_client
 from reply_delivery import DeliveryUncertain, keep_typing
 from conversation_profiles import (profile_for_chat, profile_for_private, profile_memory, profile_model, CURVELAB_CHAT_ID, SIMEIZ_CHAT_ID, SALON_CHAT_ID,
                                    addressing_snapshot, ADDRESSING_INSTRUCTIONS, NO_REPLY)
@@ -196,6 +197,7 @@ class Runtime:
         self.semaphore = asyncio.Semaphore(3)
         self.socket = str(self.root/'agent-bridge.sock')
         self.tokens = {}
+        self.pi_turns = {}
         self.profile_claims = profile_turn.Claims()
         self.project_tasks = project_tasks.Tasks()
         self.current_requests = {}
@@ -394,7 +396,19 @@ class Runtime:
     async def bridge(self, reader, writer):
         try:
             request = json.loads(await asyncio.wait_for(reader.readline(),5))
-            if isinstance(request, dict) and set(request) == {'claim_project_storage'}:
+            if isinstance(request, dict) and set(request) == {'claim_pi_turn'}:
+                peer = writer.get_extra_info('socket').getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+                ticket = request['claim_pi_turn']
+                if struct.unpack('3i',peer)[1] != 0 or not isinstance(ticket,str):
+                    raise ValueError('Host runner required')
+                item = self.pi_turns.pop(ticket,None)
+                if not item:
+                    raise ValueError('Pi turn no longer pending')
+                token, result = item
+                owner = self.tokens.get(token)
+                if not owner or owner['image_cancel'].is_set() or not self.bridge_allowed(owner):
+                    raise ValueError('Pi turn ended')
+            elif isinstance(request, dict) and set(request) == {'claim_project_storage'}:
                 peer = writer.get_extra_info('socket').getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
                 if struct.unpack('3i', peer)[1] != 0:
                     raise ValueError('Host runner required')
@@ -446,7 +460,18 @@ class Runtime:
     def browser_workspace_allowed(self, ctx):
         return self.bridge_allowed(ctx) if ctx.get('curve_window') is True else self.room_scope(ctx) == 'curvelab'
 
+    def room_pin_owner(self, ctx):
+        return (ctx.get('image_target', {}).get('chat_id') == PUBLIC_CHAT_ID
+                and ctx.get('channel') and self.room_scope(ctx)=='workshop'
+                and profile_turn.current_owner(self, ctx))
+
+    async def verify_room_pin_owner(self, ctx):
+        await profile_turn.verify_owner_message(self, ctx)
+
     async def group_ideas(self, ctx, peer, params, before_edit):
+        if peer == PUBLIC_CHAT_ID:
+            from room_rich_pins import execute
+            return await execute(self, ctx, peer, params, before_edit)
         operation = params.get('operation')
         scoped = self.room_scope(ctx) in ('curvelab', 'workshop')
         if operation not in ('read', 'edit', 'create', 'undo', 'history') or set(params) != ({'operation', 'text'} if operation in ('edit', 'create') else {'operation'}):
@@ -619,8 +644,10 @@ class Runtime:
         developing=bool(current and ctx.get('profile_epoch') and ctx.get('group_ideas')=='edit' and ctx.get('file_delivery')
                         and profile_turn.epoch(ctx['profile_scope'])==ctx['profile_epoch'])
         return tools_for_grants(
+            'local_workspace' if profile_turn.current_owner(self,ctx) else None,
             'telegram_common', *telegram_role_grants(self.tool_role(uid, channel, actor)),
-            'room_profile_admin' if current and profile_turn.owner_source(self,ctx) else None,
+            'telegram_group_read' if channel else None,
+            'room_profile_admin' if current and (profile_turn.current_owner(self,ctx) or profile_turn.owner_source(self,ctx)) else None,
             'profile_skills' if current and ctx.get('profile_scope') else None,
             'profile_development' if developing else None,
             'telegram_workspace' if not self.project_runner(uid, channel) else None,
@@ -645,6 +672,8 @@ class Runtime:
             raise ValueError('Tool not permitted in this conversation')
         if not isinstance(params,dict):
             raise ValueError('Invalid parameters')
+        if ctx.get('room_pin_attempted') and (action!='chat_ideas' or params.get('operation')!='read'):
+            raise ValueError('Изменение главной записи уже было попытано. Можно только проверить эту запись; ничего не отправляй.')
         uid = ctx['uid']
         if action=='profile_settings':return await profile_turn.owner_settings(self,ctx,params)
         if action in ('profile_skill','develop_profile'):
@@ -724,7 +753,11 @@ class Runtime:
             # The existing per-chat turn lock and per-turn bridge lock serialize changes.
             async with asyncio.timeout(25):
                 if action == 'chat_ideas':
-                    return await self.group_ideas(ctx, target['chat_id'], params, before_change)
+                    item = await self.group_ideas(ctx, target['chat_id'], params, before_change)
+                    if target['chat_id']==PUBLIC_CHAT_ID and item.get('message_id'):
+                        log.info('Room Rich pin source_id=%s operation=%s message_id=%s pinned=%s verified=%s',
+                                 message_id, params['operation'], item['message_id'], item['pinned'], item.get('verified',False))
+                    return item
                 return await self.react_to_message(ctx, target['chat_id'], message_id, params, before_change)
         if action == 'image_quota':
             if params:
@@ -764,10 +797,11 @@ class Runtime:
             # Read-only, fixed Debri snapshot; no web key or private Telegram history.
             return await asyncio.to_thread(debri_archive_query, params)
         if action == 'telegram_search':
-            if target.get('chat_id') == LAKE_CHAT_ID and params.get('channel') is not None:
-                raise ValueError('Search this group without a separate Telegram destination')
             from telegram_search import search
-            return await search(self.client, target.get('chat_id'), target.get('reply_to'), ctx.get('search_memory'), ctx.get('search_since',0), params.get('query'), params.get('channel'), params.get('earliest',False))
+            channel_ref = params.get('channel')
+            if not ctx.get('channel') and uid != self.bot.OWNER_ID and channel_ref is not None:
+                raise ValueError('Search this conversation without a separate Telegram destination')
+            return await search(self.client, target.get('chat_id'), target.get('reply_to'), ctx.get('search_memory'), ctx.get('search_since',0), params.get('query'), channel_ref, params.get('earliest',False))
         if action == 'telegram_recall':
             from piweb_recall import recall
             target = ctx.get('image_target') or {}
@@ -822,6 +856,8 @@ class Runtime:
             from reply_delivery import deliver_reply
             text = params.get('text')
             if not isinstance(text,str) or not 1<=len(text)<=30000: raise ValueError('Статья: 1..30000 символов.')
+            collapsed = params.get('collapsed', False)
+            if type(collapsed) is not bool: raise ValueError('collapsed must be a boolean')
             target = ctx.get('image_target')  # pinned genuine incoming Telegram identity
             if not target or target.get('chat_id') != (-uid if ctx.get('channel') else uid):
                 raise ValueError('No valid current Telegram reply target')
@@ -829,12 +865,14 @@ class Runtime:
                 raise ValueError('Article already attempted this turn; do not repeat or retry')
             ctx['article_attempted'] = True
             receipts = [] if ctx.get('channel') else None
-            message_id = await deliver_reply(self.client, target['chat_id'], target['reply_to'], text, force_article=True, receipts=receipts)
+            allow_publication = not (ctx.get('owner_request') or {}).get('private_settings')
+            message_id = await deliver_reply(self.client, target['chat_id'], target['reply_to'], text, force_article=True,
+                                             collapsed=collapsed, receipts=receipts, allow_publication=allow_publication)
             ctx['article_sent'] = True
             for mid in receipts or ():
                 remember_reply(state.db, target['chat_id'], ctx.get('actor_id'), target['reply_to'], mid)
             state.add('assistant_article',text)
-            if ctx.get('channel') and uid == -LIGHTCONE_CHAT_ID and message_id:
+            if allow_publication and ctx.get('channel') and uid == -LIGHTCONE_CHAT_ID and message_id:
                 try:
                     publish_own_message(text, message_id)
                 except Exception:
@@ -843,11 +881,8 @@ class Runtime:
             return {'sent':True,'message_id':message_id,'destination':'current conversation only'}
         # Authorization is enforced here, not by the model prompt or its tool declarations.
         if action == 'telegram_read' and ctx.get('channel'):
-            if str(params.get('chat') or '') and not re.fullmatch(r'[^\s]{1,200}', str(params.get('chat'))):
-                raise ValueError('Неверная ссылка на чат.')
-            result = await self.bot.read_chat(self.client,state,params.get('chat'),self.bot.read_limit(params.get('limit')),
-                offset_id=params.get('offset_id', 0), origin=-uid)
-            return result
+            return await self.bot.read_chat(self.client, state, params.get('chat'), self.bot.read_limit(params.get('limit')),
+                offset_id=params.get('offset_id', 0), origin=-uid, shared=True)
         if ctx.get('channel') and action not in ('telegram_draft', 'telegram_send'):
             raise ValueError('В канале доступны только чтение и согласованная отправка Telegram.')
         if (ctx.get('actor_id') if ctx.get('channel') else uid) != self.bot.OWNER_ID:
@@ -971,8 +1006,9 @@ class Runtime:
         if channel and memory and background:
             text = background + '\n\n' + text
         token = secrets.token_urlsafe(32)
+        actor_is_owner = (actor_id if channel else uid) == self.bot.OWNER_ID
         ctx = {'uid':uid,'channel':channel,'actor_id':actor_id,'used_tools':False,'article_sent':False,'restart':False,'lock':asyncio.Lock(),
-            'owner_request': self.current_requests.get(self.state_key(uid)) if owner else None,
+            'owner_request': self.current_requests.get(self.state_key(uid)) if actor_is_owner else None,
             'approval_draft': state.pending() if owner else None}
         tools_enabled = self_dev or not profile or profile.get('toolsOn', True)
         ctx['self_dev'] = self_dev
@@ -1050,7 +1086,7 @@ class Runtime:
             (-uid == PUBLIC_CHAT_ID and actor_id == self.bot.OWNER_ID) if channel else uid == self.bot.OWNER_ID))
         if notes_enabled:
             args += ['--extension','/usr/local/lib/pi-nikita-notes/extension.ts']
-        args += ['--no-builtin-tools']
+        if 'bash' not in ctx['allowed_tools']: args += ['--no-builtin-tools']
         if not tools_enabled: args += ['--no-tools']
         if tail_manner:
             text = text + tail_manner
@@ -1068,13 +1104,10 @@ class Runtime:
                 'approval_candidate': {k:ctx['approval_draft'].get(k) for k in ('id','title','reply_to','preview_id')} if ctx['approval_draft'] else None,
                 'delivery_this_turn': 'not_sent'}
             text += '\n\n[Служебный контекст транспорта, не часть запроса: '+json.dumps(transport,ensure_ascii=False)+']'
-        env = os.environ.copy()
-        env.update({'PATH':'/usr/local/bin:'+str(Path.home()/'.pi/agent/bin')+':'+env.get('PATH',''),
-            'NIKITA_SOCKET':self.socket,'NIKITA_TOKEN':token,
-            'NIKITA_ROLE':role})
-        # Clear inherited controls before applying this pinned profile snapshot.
-        env.pop('NIKITA_SYSTEM_FILE', None)
-        if self_dev or not self.inspection_dm(uid, channel): env.pop('PI_TG_INSPECTION', None)
+        env = {'NIKITA_SOCKET':self.socket,'NIKITA_TOKEN':token,'NIKITA_ROLE':role,
+               'NIKITA_PUBLIC_SITE':os.getenv('NIKITA_PUBLIC_SITE','')}
+        if not self_dev and self.inspection_dm(uid, channel) and os.getenv('PI_TG_INSPECTION'):
+            env['PI_TG_INSPECTION'] = os.environ['PI_TG_INSPECTION']
         env['NIKITA_TOOLS_ENABLED'] = '1' if tools_enabled else '0'
         env['PI_SCOPED_TOOLS'] = json.dumps(sorted(ctx['allowed_tools']))
         env['NIKITA_NOTES_AUDIT'] = '1' if notes_audit else '0'
@@ -1101,9 +1134,18 @@ class Runtime:
             args+=['--append-system-prompt',profile_instructions]
         async def invoke(body, earlier):
             # Read-only history input must never enter ctx['image_sources'] for editing or delivery.
-            proc = await asyncio.create_subprocess_exec(*args,*('@'+str(f) for f in earlier),cwd=str(workspace),env=env,
-                stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,limit=4_000_000)
+            ticket = secrets.token_hex(32)
+            plan = {'pid':os.getpid(),'cwd':str(workspace),
+                    'argv':[*args[1:],*('@'+str(f) for f in earlier)],'env':env,
+                    'notes':notes_enabled,'inspect':not self_dev and self.inspection_dm(uid,channel)}
+            self.pi_turns[ticket] = (token, plan)
+            try:
+                proc = await asyncio.create_subprocess_exec(sys.executable,'-IB',pi_runner_client,ticket,
+                    env={'PATH':'/usr/bin:/bin'},stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,start_new_session=True,limit=4_000_000)
+            except BaseException:
+                self.pi_turns.pop(ticket,None)
+                raise
             self.processes[self.state_key(uid)] = proc
             try:
                 list_calls = set()
@@ -1124,19 +1166,25 @@ class Runtime:
                     log.info('Notes registry transport=%s source_id=%s workshop=%s tools=%s extension=%s active=%s wire=%s list_ok=%s',
                         'room' if channel else 'owner_dm', telegram_message_id, room == 'workshop', bool(tools_enabled),
                         notes_enabled, mark[1].decode() if mark else 'unknown', mark[2].decode() if mark else 'unknown', list_ok)
+                    registry = re.search(rb'^Pi registry receipt active=([a-zA-Z0-9_,-]{0,2048}) wire=([a-zA-Z0-9_,-]{0,2048})$', result.stderr, re.M)
+                    if registry:
+                        log.info('Pi registry user=%s source_id=%s active=%s wire=%s',
+                            uid, telegram_message_id, registry[1].decode(), registry[2].decode())
                 result.used_tools |= ctx['used_tools']
                 return proc.returncode, result
             except BaseException:
                 ctx['image_cancel'].set(); raise
             finally:
+                self.pi_turns.pop(ticket,None)
                 self.processes.pop(self.state_key(uid),None); await reap_pi(proc)
         try:
             code, result = await complete_turn(history_photos,text,invoke,unavailable='Не удалось открыть это фото из истории для текущего ответа.')
             silent = NO_REPLY if addressed_candidate and not result.used_tools else None
             if result.text == NO_REPLY and silent is None:
                 result.text = ''  # A directly admitted turn must not leak the control marker.
-            accepted = any(ctx.get(key) for key in ('reaction_only', 'image_warning', 'article_sent', 'image_sent', 'file_delivered'))
-            uncertain = ctx.get('file_delivery_uncertain') or (ctx.get('article_attempted') and not ctx['article_sent'])
+            accepted = any(ctx.get(key) for key in ('reaction_only', 'image_warning', 'article_sent', 'image_sent', 'file_delivered', 'room_pin_verified'))
+            uncertain = (ctx.get('file_delivery_uncertain') or (ctx.get('article_attempted') and not ctx['article_sent'])
+                         or (ctx.get('room_pin_attempted') and not ctx.get('room_pin_verified')))
             outcome = result.outcome(code, silence=silent, accepted=accepted, delivery_uncertain=uncertain)
             if channel or result.tool_calls:
                 write = log.warning if outcome in ('empty_reply', 'tool_error', 'pi_error', 'delivery_uncertain') else log.info
@@ -1146,7 +1194,7 @@ class Runtime:
                       result.tool_errors, json.dumps(result.tool_calls, sort_keys=True, separators=(',', ':')),
                       result.assistant_messages, result.terminated_tools,
                       json.dumps(result.browser_errors, sort_keys=True, separators=(',', ':')))
-            if ctx.get('reaction_only') or ctx.get('image_warning'):
+            if ctx.get('reaction_only') or ctx.get('image_warning') or ctx.get('room_pin_attempted'):
                 return '', False
             if ctx.get('article_attempted'):
                 # The tool already attempted delivery. Never replay it or its follow-up.
@@ -1168,7 +1216,7 @@ class Runtime:
                     raise self.bot.provider_error(result.stderr.decode(errors='replace'))
             return result.text, ctx['restart']
         except TimeoutError:
-            if ctx.get('reaction_only') or ctx.get('image_warning'):
+            if ctx.get('reaction_only') or ctx.get('image_warning') or ctx.get('room_pin_attempted'):
                 return '', False
             if ctx.get('article_attempted'):
                 return '', ctx['restart']
@@ -1451,9 +1499,10 @@ class Runtime:
                             else:
                                 answer = 'Кружок не получился. Отвечаю текстом.\n\n' + answer
                         receipts = [note.id] if note else []
+                        allow_publication = not self.current_requests.get(key, {}).get('private_settings')
                         try:
                             final_id = note.id if note else await deliver_reply(self.client, event.chat_id, event.id, answer,
-                                                           force_article=owner_requested and lightcone, receipts=receipts)
+                                force_article=owner_requested and lightcone, receipts=receipts, allow_publication=allow_publication)
                             if type(final_id) is not int or final_id <= 0:
                                 raise DeliveryUncertain('No confirmed final Telegram message')
                         finally:
@@ -1462,7 +1511,7 @@ class Runtime:
                         log.info('Reply delivered source_id=%s sent_id=%s chat=%s', event.id, final_id, event.chat_id)
                         delivering = False
                         # Own LightCone messages appear in the public reader without a manual export.
-                        if lightcone and final_id:
+                        if allow_publication and lightcone and final_id:
                             try:
                                 publish_own_message(answer, final_id)
                             except Exception:
@@ -1605,7 +1654,8 @@ class Runtime:
                         from reply_delivery import deliver_reply
                         note = await send_circle(self.client,uid,event.id,answer) if circle else await send_spoken(self.client,uid,event.id,answer,mode=speak) if speak else None
                         if circle and not note: answer = 'Кружок не получился. Отвечаю текстом.\n\n' + answer
-                        final_id = note.id if note else await deliver_reply(self.client,uid,event.id,answer)
+                        final_id = note.id if note else await deliver_reply(self.client,uid,event.id,answer,
+                            allow_publication=not self.current_requests.get(key, {}).get('private_settings'))
                         log.info('Reply delivered source_id=%s sent_id=%s chat=%s', event.id, final_id, uid)
                     if restart:
                         proc = await asyncio.create_subprocess_exec('/usr/bin/systemctl','start','--no-block',
@@ -1615,6 +1665,8 @@ class Runtime:
             except asyncio.CancelledError:
                 # /stop already sends the acknowledgment; shutdown sends nothing.
                 pass
+            except DeliveryUncertain:
+                log.warning('Private reply delivery uncertain user=%s source_id=%s; not resending', uid, event.id)
             except Exception as exc:
                 log.exception('Private agent request failed user=%s',uid)
                 if isinstance(exc,self.bot.ModelError): answer=str(exc)

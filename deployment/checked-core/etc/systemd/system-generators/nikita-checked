@@ -31,7 +31,15 @@ def choose(base,state,arm,boot):
 def current():
  try:arm=json.loads(data(ARM))
  except FileNotFoundError:arm=None
- pair=json.loads(data(CONTROL/'pair.json'));store=CONTROL/'versions/core';state=json.loads(data(store/'selection.json'));result=choose(pair,state,arm,Path('/proc/sys/kernel/random/boot_id').read_text().strip());spent=store/'spent';directory(spent)
+ store=CONTROL/'versions/core';spent=store/'spent';directory(spent)
+ # Fresh installation has the protected control plane but no attested pair yet.
+ # An incomplete pair or a missing selected generation is not a fresh installation.
+ pair_file=CONTROL/'pair.json';state_file=store/'selection.json'
+ if not os.path.lexists(pair_file) and not os.path.lexists(state_file):
+  directory(store/'generations')
+  if arm is not None or any(spent.iterdir()) or any((store/'generations').iterdir()):raise ValueError('Missing checked selection')
+  return 'unattached'
+ pair=json.loads(data(pair_file));state=json.loads(data(state_file));result=choose(pair,state,arm,Path('/proc/sys/kernel/random/boot_id').read_text().strip())
  # A prepared review is not activation authority. Until the verifier consumes the first owner decision, keep original host entry points and mounts, including on reboot.
  if state=={'active':pair['base'],'previous':None,'pending':None} and not any(spent.iterdir()):return 'unattached'
  return result

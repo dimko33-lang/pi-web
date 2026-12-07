@@ -18,6 +18,7 @@
   "LC_PEER": "integer",
   "LC_PEER_SHORT": "derived",
   "LEGACY_LAB_PEER": "integer",
+  "MAIN_PIN_TITLE": "pin-title",
   "OWNER_GENITIVE": "label",
   "OWNER_HANDLE": "identifier",
   "OWNER_ID": "integer",

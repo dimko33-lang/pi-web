@@ -10,7 +10,7 @@ B='/srv/pi-workspaces/browser/rootfs'
 APP=B+'/opt/pi-web'
 DATA='/srv/pi-workspaces/nikita/rootfs/opt/pi-web/data'
 STATE='/var/lib/pi-web-installer'
-VERSION='0.16.2-rc.5'
+VERSION='0.16.2-rc.6'
 RELEASE='/opt/pi-web-release-'+VERSION
 DEFAULTS=META/'reference-defaults.json'
 
@@ -33,6 +33,7 @@ def new_instance(domain,override=None):
         elif t=='secret64':v=secrets.token_hex(32)
         elif t=='access-token':v=secrets.token_urlsafe(32)
         elif t=='label':v={'PERSONAL_DM_LABEL':'Individual DM','SECOND_DM_LABEL':'Private DM'}.get(k,'Owner')
+        elif t=='pin-title':v='Main Record'
         elif t=='identifier':v='-'  # Not a Telegram handle, avatar or local authority.
         else:raise ValueError('Unexpected binding kind: '+t)
         raw[k]=v

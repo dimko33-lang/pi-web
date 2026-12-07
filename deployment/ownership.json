@@ -285,6 +285,11 @@
       "mode": "0755",
       "user": "root"
     },
+    "usr/local/lib/nikita-notes-publisher": {
+      "group": "root",
+      "mode": "0755",
+      "user": "root"
+    },
     "usr/local/lib/pi-curvelab": {
       "group": "root",
       "mode": "0755",
@@ -558,6 +563,16 @@
       "user": "root"
     },
     "etc/systemd/system/nikita-image.service": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/nikita-notes-publisher.service": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "etc/systemd/system/nikita-notes-publisher.socket": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -1802,6 +1817,11 @@
       "mode": "0600",
       "user": "pi-nikita"
     },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/room_rich_pins.py": {
+      "group": "pi-nikita",
+      "mode": "0600",
+      "user": "pi-nikita"
+    },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/send_art.py": {
       "group": "pi-nikita",
       "mode": "0644",
@@ -1932,6 +1952,11 @@
       "mode": "0644",
       "user": "root"
     },
+    "usr/local/lib/nikita-notes-publisher/notes_publisher.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "usr/local/lib/nikita-salon-history.py": {
       "group": "root",
       "mode": "0644",
@@ -2058,6 +2083,16 @@
       "user": "root"
     },
     "usr/local/lib/pi-tools/host.ts": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-tools/pi-stdin.mjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-tools/pi-turn-runner.py": {
       "group": "root",
       "mode": "0644",
       "user": "root"

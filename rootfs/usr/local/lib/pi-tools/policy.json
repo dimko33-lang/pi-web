@@ -5,6 +5,7 @@
   "telegram_pin": ["chat_ideas"],
   "telegram_avatar": ["telegram_avatar"],
   "telegram_reader": ["telegram_read", "telegram_recall"],
+  "telegram_group_read": ["telegram_read"],
   "telegram_operator": ["telegram_read", "telegram_draft", "telegram_send"],
   "telegram_access_admin": ["manage_access"],
   "project_proposals": ["propose_project_task"],

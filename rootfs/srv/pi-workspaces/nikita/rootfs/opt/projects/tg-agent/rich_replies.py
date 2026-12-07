@@ -14,7 +14,11 @@ def math_nodes(value):
     if isinstance(value, (list, tuple)):
         return sum(math_nodes(v) for v in value)
     return 0
+from telethon.extensions import html as entity_html
 from telethon.tl import functions, types
+
+# Prevent answer content from closing the disclosure wrapper or creating controls.
+DISCLOSURE_TAG = re.compile(r'<(?=/?(?:details|summary|tg-button(?:-row)?)\b)', re.I)
 
 FENCES = re.compile(r'(```[^\n]*\n.*?```|~~~[^\n]*\n.*?~~~)', re.S)
 CODE = re.compile(FENCES.pattern + r'|(`+)[^`\n]*?\2', re.S)
@@ -35,6 +39,23 @@ def _math_markdown(text):
             parts.append(code.group())
             start = code.end()
     return ''.join(parts) if found else None
+
+
+def collapsed_markdown(text):
+    """Use native collapsible details around a structured Markdown quotation."""
+    markdown = _math_markdown(text)
+    if markdown is None:
+        markdown = text
+    protected = sorted([*CODE.finditer(markdown), *MATH.finditer(markdown)], key=lambda m: m.start())
+    chunks, start = [], 0
+    for span in protected:
+        if span.start() < start:
+            continue
+        chunks.extend((DISCLOSURE_TAG.sub('&lt;', markdown[start:span.start()]), span.group()))
+        start = span.end()
+    chunks.append(DISCLOSURE_TAG.sub('&lt;', markdown[start:]))
+    quote = '\n'.join('> ' + line if line else '>' for line in ''.join(chunks).split('\n'))
+    return '<details><summary>Развернуть ответ</summary>\n\n' + quote + '\n\n</details>'
 
 
 def article_markdown(text):
@@ -101,6 +122,97 @@ def article_parts(text, limit=28000, *, force=False):
         parts.append(markdown[start:end])
         start = end
     return parts
+
+
+def rich_markdown(rich):
+    """Render complete Telegram text blocks; never slice their serialised representation."""
+    if rich.part:
+        raise ValueError('Telegram returned only a Rich Message preview')
+
+    def link(label, url):
+        url = url.replace(' ', '%20').replace('<', '%3C').replace('>', '%3E').replace('\r', '%0D').replace('\n', '%0A')
+        return f'[{label}](<{url}>)' if url else label
+
+    def fence(text, minimum=1):
+        return '`' * max(minimum, 1 + max((len(m.group()) for m in re.finditer(r'`+', text)), default=0))
+
+    styles = {'TextBold': ('**', '**'), 'TextItalic': ('*', '*'), 'TextStrike': ('~~', '~~'),
+              'TextUnderline': ('<u>', '</u>'), 'TextSubscript': ('<sub>', '</sub>'),
+              'TextSuperscript': ('<sup>', '</sup>'), 'TextSpoiler': ('||', '||'), 'TextMarked': ('==', '==')}
+
+    def inline(node):
+        if node is None or isinstance(node, types.TextEmpty): return ''
+        if isinstance(node, str): return node
+        if isinstance(node, types.TextMath): return '$' + node.source + '$'
+        if isinstance(node, types.TextConcat): return ''.join(map(inline, node.texts))
+        if isinstance(node, types.TextCustomEmoji): return node.alt
+        if isinstance(node, types.TextImage): return '[Изображение]'
+        if isinstance(node, types.TextWithEntities): return entity_html.unparse(node.text, node.entities)
+        content = inline(getattr(node, 'text', None))
+        if isinstance(node, types.TextFixed):
+            marks = fence(content)
+            pad = ' ' if content.startswith('`') or content.endswith('`') else ''
+            return f'{marks}{pad}{content}{pad}{marks}'
+        if isinstance(node, types.TextUrl): return link(content, node.url)
+        if isinstance(node, types.TextEmail): return link(content, 'mailto:' + node.email)
+        if isinstance(node, types.TextPhone): return link(content, 'tel:' + node.phone)
+        if isinstance(node, types.TextMentionName): return link(content, f'tg://user?id={node.user_id}')
+        start, end = styles.get(type(node).__name__, ('', ''))
+        return start + content + end if content else ''
+
+    def blocks(items): return '\n\n'.join(map(block, items))
+
+    def caption(node):
+        if not node: return ''
+        return '\n'.join(filter(None, (inline(getattr(node, 'text', None)), inline(getattr(node, 'credit', None)))))
+
+    def block(node):
+        kind = type(node).__name__
+        text = inline(getattr(node, 'text', None))
+        if kind.startswith('PageBlockHeading') and kind[-1] in '123456': return '#' * int(kind[-1]) + ' ' + text
+        if kind in ('PageBlockTitle', 'PageBlockHeader'): return '# ' + text
+        if kind in ('PageBlockSubtitle', 'PageBlockSubheader', 'PageBlockKicker'): return '## ' + text
+        if kind == 'PageBlockMath': return '$$\n' + node.source + '\n$$'
+        if kind == 'PageBlockPreformatted':
+            marks = fence(node.text, 3)
+            return marks + node.language + '\n' + node.text + '\n' + marks
+        if kind in ('PageBlockBlockquote', 'PageBlockBlockquoteBlocks', 'PageBlockPullquote'):
+            body = blocks(node.blocks) if hasattr(node, 'blocks') else text
+            tail = caption(node.caption) if isinstance(node.caption, types.PageCaption) else inline(node.caption)
+            quote = '\n'.join('> ' + line if line else '>' for line in (body + ('\n\n' + tail if tail else '')).split('\n'))
+            if getattr(node, 'collapsed', False):
+                return '<details><summary>Цитата</summary>\n\n' + quote + '\n\n</details>'
+            return quote
+        if kind == 'PageBlockDetails':
+            state = ' open' if node.open else ''
+            return f'<details{state}><summary>{inline(node.title)}</summary>\n\n{blocks(node.blocks)}\n\n</details>'
+        if kind in ('PageBlockList', 'PageBlockOrderedList'):
+            lines = []
+            for i, item in enumerate(node.items, 1):
+                mark = (getattr(item, 'num', None) or str(i)).rstrip('.') + '.' if kind == 'PageBlockOrderedList' else '-'
+                value = blocks(item.blocks) if hasattr(item, 'blocks') else inline(item.text)
+                lines.append(mark + ' ' + value.replace('\n', '\n' + ' ' * (len(mark) + 1)))
+            return '\n'.join(lines)
+        if kind == 'PageBlockTable':
+            title = inline(node.title)
+            rows = [[inline(cell.text).replace('|', r'\|').replace('\n', '<br>') for cell in row.cells] for row in node.rows]
+            if rows: rows.insert(1, ['---'] * len(rows[0]))
+            return '\n'.join(([title] if title else []) + ['| ' + ' | '.join(row) + ' |' for row in rows])
+        if kind == 'PageBlockDivider': return '---'
+        if kind == 'PageBlockAnchor': return ''
+        if kind == 'PageBlockAuthorDate': return inline(node.author)
+        if kind == 'PageBlockCover': return block(node.cover)
+        if kind == 'PageBlockButtonRow': return ' '.join(map(inline, node.buttons))
+        if kind == 'PageBlockRelatedArticles':
+            return '\n'.join([inline(node.title), *(link(item.title or item.url, item.url) + (' — ' + item.description if item.description else '') for item in node.articles)])
+        if kind in ('PageBlockParagraph', 'PageBlockFooter', 'PageBlockThinking'): return text
+        header = f'[{kind.removeprefix("PageBlock")}: нет текстового представления]' if not text else text
+        url = getattr(node, 'url', None)
+        if url: header = link(header, url)
+        nested = getattr(node, 'blocks', getattr(node, 'items', []))
+        return '\n\n'.join(filter(None, (header, blocks(nested), caption(getattr(node, 'caption', None)))))
+
+    return blocks(rich.blocks)
 
 
 def rich_text(value):

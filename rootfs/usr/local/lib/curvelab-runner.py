@@ -1,5 +1,5 @@
 """Socket-activated runner with two fixed project boundaries. No arbitrary mounts or network."""
-import fcntl,json,os,secrets,subprocess,sys,threading,runpy
+import fcntl,json,os,re,secrets,socket,subprocess,sys,threading,runpy
 from pathlib import Path
 D='/usr/bin/docker';IMAGE='curvelab-project-runtime:stage'
 PROJECTS={'curvelab':'/srv/nikita-projects/curvelab', 'nikita':'/srv/nikita-projects/nikita'}
@@ -9,9 +9,10 @@ def run(req):
         sys.path.insert(0,'/usr/local/lib/pi-tools')  # Fixed root-owned modules; the unit uses python -I.
         from checked_versions import Versions,is_profile
         plan=runpy.run_path('/usr/local/lib/pi-project-storage.py')['claim'](req['profile_ticket'],action='claim_profile_turn',limit=62000)
-        if set(plan)!={'scope','epoch','request'} or not is_profile(plan['scope']):raise ValueError('No current profile turn')
+        if set(plan)!={'scope','epoch','request'}:raise ValueError('No current profile turn')
         if plan['request'].get('action')=='owner_settings':
             return send_owner_settings(plan['request'])
+        if not is_profile(plan['scope']):raise ValueError('No current profile skill scope')
         if not os.path.ismount(PROJECTS['nikita']):raise ValueError('Project storage unavailable')
         store=Versions(Path(PROJECTS['nikita'])/'versions',plan['scope'],lambda k:subprocess.run([D,'image','inspect','sha256:'+k],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5).returncode==0)
         return profile_operation(store,Path('/run/nikita-owner-json'),pwd.getpwnam('pi-browser').pw_uid,plan['epoch'],plan['request'])
@@ -65,7 +66,9 @@ def send_owner_settings(request):
             main=subprocess.check_output(['/usr/bin/systemctl','show','pi-nikita.service','-p','MainPID','--value'],timeout=2)
             if pid<=1 or peer_uid!=uid or main.strip()!=str(pid).encode():raise ValueError('Owner settings writer unavailable')
             sock.sendall(json.dumps({'ownerReceipt':p.name}).encode());sock.shutdown(socket.SHUT_WR)
-            return json.loads(sock.makefile('rb').readline(2048))
+            line=sock.makefile('rb').readline(524288)
+            if not line.endswith(b'\n'):raise ValueError('Incomplete owner settings response')
+            return json.loads(line)
 
 
 def execute(name,args,separate_stderr,timeout):
@@ -195,7 +198,46 @@ def profile_operation(store,gate_dir,panel_uid,epoch,request):
     return result
 
 
+def run_connection():
+    import array, socket, stat
+    if not stat.S_ISSOCK(os.fstat(0).st_mode):
+        return run(json.loads(sys.stdin.buffer.readline(65536)))
+    rights=array.array('i')
+    blocking=os.get_blocking(0)
+    try:
+        with socket.socket(fileno=os.dup(0)) as conn:
+            conn.settimeout(3)
+            data, controls, flags, _=conn.recvmsg(65536,socket.CMSG_SPACE(3*rights.itemsize),socket.MSG_CMSG_CLOEXEC)
+            for level, kind, payload in controls:
+                if level==socket.SOL_SOCKET and kind==socket.SCM_RIGHTS:
+                    rights.frombytes(payload)
+            if flags & socket.MSG_CTRUNC:
+                raise ValueError('Truncated runner descriptors')
+            while data and b'\n' not in data and len(data)<65536:
+                block=conn.recv(65536-len(data))
+                if not block: break
+                data+=block
+            if not data.endswith(b'\n') or data.count(b'\n')!=1:
+                raise ValueError('Invalid runner frame')
+            request=json.loads(data)
+            if isinstance(request,dict) and set(request)=={'pi_turn'}:
+                if len(rights)!=3 or not all(stat.S_ISFIFO(os.fstat(fd).st_mode) for fd in rights):
+                    raise ValueError('Pi requires three existing pipes')
+                store=runpy.run_path('/usr/local/lib/pi-project-storage.py')
+                plan=store['claim'](request['pi_turn'],action='claim_pi_turn',limit=262144)
+                launcher=runpy.run_path('/usr/local/lib/pi-tools/pi-turn-runner.py')
+                return {'exit':launcher['launch'](plan,rights,conn)}
+            if rights:
+                raise ValueError('Unexpected runner descriptors')
+            return run(request)
+    finally:
+        # The duplicate's timeout changes the shared open file description.
+        # Restore blocking output for large existing preview and project results.
+        os.set_blocking(0,blocking)
+        for fd in rights: os.close(fd)
+
+
 if __name__=='__main__':
-    try:out=run(json.loads(sys.stdin.buffer.readline(65536)))
+    try:out=run_connection()
     except Exception as exc:out={'error':str(exc)[:250] or type(exc).__name__}
     print(json.dumps(out),flush=True)

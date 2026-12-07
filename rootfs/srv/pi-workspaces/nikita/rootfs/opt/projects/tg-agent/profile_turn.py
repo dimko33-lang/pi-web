@@ -40,22 +40,54 @@ def owner_source(runtime,ctx):
         and r.get('message_id')==t.get('reply_to') and r.get('forwarded') is False and type(r.get('text')) is str)
 
 
+def current_owner(runtime,ctx):
+    request=ctx.get('owner_request') or {}; target=ctx.get('image_target') or {}
+    actor=ctx.get('actor_id') if ctx.get('channel') else ctx['uid']
+    peer=-ctx['uid'] if ctx.get('channel') else ctx['uid']
+    source=target.get('reply_to')
+    return bool(runtime.bot.OWNER_ID>0 and actor==runtime.bot.OWNER_ID and ctx.get('file_delivery')
+        and not ctx.get('curve_window') and not ctx.get('self_dev') and target.get('chat_id')==peer
+        and type(source) is int and source>0 and request.get('message_id')==source and request.get('forwarded') is False
+        and type(request.get('text')) is str)
+
+
 async def owner_settings(runtime,ctx,params):
-    if not owner_source(runtime,ctx):raise ValueError('Direct owner message in Room required')
+    params={'target':'',**params}
     op=params.get('operation');fields={'operation','target'}|({'revision','patch'} if op=='save' else set())
-    if op not in ('read','save') or set(params)!=fields or not isinstance(params['target'],str) or not 1<=len(params['target'])<=100:
-        raise ValueError('Name the target chat in the current message')
-    if op=='save' and (ctx.get('owner_write_attempted') or ctx.get('owner_target_read')!=(params['target'],params['revision'])):
+    if op not in ('read','save') or set(params)!=fields or not isinstance(params['target'],str) or len(params['target'])>100:
+        raise ValueError('Invalid profile settings request')
+    if not (owner_source(runtime,ctx) if params['target'] else current_owner(runtime,ctx)):
+        raise ValueError('Direct owner message required for this profile')
+    prior=ctx.get('owner_target_read')
+    if op=='save' and (ctx.get('owner_write_attempted') or not prior or prior[:2]!=(params['target'],params['revision'])):
         raise ValueError('Read this target first; at most one change per message')
+    await verify_owner_message(runtime,ctx)
+    if op=='save':
+        ctx['owner_write_attempted']=True
+        if params['target']:params['profileKey']=prior[2]
+    # The delivery path must not publish settings replies, including named profiles.
+    ctx['owner_request']['private_settings']=True
+    result=await runtime.profile_claims.request(runtime,ctx,{'action':'owner_settings',**params})
+    if op=='read':
+        key=result.get('profileKey')
+        if params['target'] and (not isinstance(key,str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,79}/[a-z][a-z0-9_-]{0,79}',key)):
+            raise ValueError('No canonical profile selection')
+        ctx['owner_target_read']=(params['target'],result['revision'],key)
+    return result
+
+
+async def verified_owner_source(runtime,ctx):
     t=ctx['image_target'];msg=await runtime.client.get_messages(t['chat_id'],ids=t['reply_to']);raw=ctx['owner_request']['text']
     if (not msg or msg.id!=t['reply_to'] or msg.chat_id!=t['chat_id'] or msg.sender_id!=runtime.bot.OWNER_ID
-            or msg.out or msg.post or msg.fwd_from or msg.via_bot_id or msg.edit_date or (msg.raw_text or '').strip()!=raw
-            or any(type(e).__name__ in ('MessageEntityBlockquote','MessageEntityPre','MessageEntityCode') for e in msg.entities or ())):
+            or msg.out or msg.post or msg.fwd_from or msg.via_bot_id or msg.edit_date or (msg.raw_text or '').strip()!=raw):
         raise ValueError('Owner message is not direct and unchanged')
-    if op=='save':ctx['owner_write_attempted']=True
-    result=await runtime.profile_claims.request(runtime,ctx,{'action':'owner_settings',**params})
-    if op=='read':ctx['owner_target_read']=(params['target'],result['revision'])
-    return result
+    return msg
+
+
+async def verify_owner_message(runtime,ctx):
+    msg=await verified_owner_source(runtime,ctx)
+    if any(type(e).__name__ in ('MessageEntityBlockquote','MessageEntityPre','MessageEntityCode') for e in msg.entities or ()):
+        raise ValueError('Owner message is not direct and unchanged')
 
 
 class Claims:
@@ -73,17 +105,29 @@ class Claims:
         if not item:raise ValueError('Unknown or spent turn ticket')
         ctx,params,until=item
         if time.monotonic()>=until or ctx['image_cancel'].is_set() or not runtime.bridge_allowed(ctx):raise ValueError('Profile turn expired')
-        scope=ctx['profile_scope'];peer=-ctx['uid'];target=ctx.get('image_target',{})
+        target=ctx.get('image_target',{});action=params.get('action')
+        if action=='owner_settings':
+            if not (owner_source(runtime,ctx) if params['target'] else current_owner(runtime,ctx)) or not ctx['tools_enabled']:
+                raise ValueError('Current verified owner required')
+            if params['target'] and ctx['profile_scope']!=runtime.current_profile_scope(ctx):
+                raise ValueError('Profile binding changed')
+            peer=target['chat_id']
+            if peer>0:
+                from conversation_profiles import profile_for_private
+                current=profile_for_private(peer,runtime.bot.OWNER_ID)
+            else:
+                current=runtime.current_profile_settings(peer)
+            if not current or not current.get('toolsOn',True):raise ValueError('No active profile with tools enabled')
+            return {'scope':None,'epoch':None,'request':{**params,'text':ctx['owner_request']['text'],
+                'actor':runtime.bot.OWNER_ID,'peer':peer,'message':target['reply_to']}}
+        scope=ctx['profile_scope'];peer=-ctx['uid']
         if not ctx.get('channel') or target.get('chat_id')!=peer or not target.get('reply_to') or ctx.get('curve_window') or ctx.get('self_dev'):
             raise ValueError('Not a profile conversation')
         if scope!=runtime.current_profile_scope(ctx):raise ValueError('Profile binding changed')
-        action=params.get('action');current=runtime.current_profile_settings(peer)
+        current=runtime.current_profile_settings(peer)
         if action!='describe' and not (current and current.get('toolsOn',True) and ctx['tools_enabled']):raise ValueError('Tools off')
         e=ctx.get('profile_epoch')
         if action in MUTATIONS:
             if ctx.get('group_ideas')!='edit' or not ctx.get('file_delivery') or not e or epoch(scope)!=e:raise ValueError('Development grant expired')
-        elif action=='owner_settings':
-            if not owner_source(runtime,ctx):raise ValueError('Verified Room owner required')
-            params={**params,'text':ctx['owner_request']['text'],'actor':ctx['actor_id'],'peer':peer,'message':target['reply_to']}
         elif action not in READS:raise ValueError('Unsupported profile action')
         return {'scope':scope,'epoch':e,'request':params}

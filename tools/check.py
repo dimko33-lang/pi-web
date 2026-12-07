@@ -12,7 +12,6 @@ import secrets
 import subprocess
 import tempfile
 from prepare import verify, bindings, stage, REPO
-from install_config import VERSION
 
 def fixture(schema):
     vals={}
@@ -24,13 +23,14 @@ def fixture(schema):
         elif t=='secret64':v=secrets.token_hex(32)
         elif t=='access-token':v=secrets.token_urlsafe(32)
         elif t=='label':v='Example'
+        elif t=='pin-title':v='Example Main Record'
         else:v='example_'+str(i)
         vals[k]=v
     return vals
 
 def check(d,schema,manifest):
     raw=fixture(schema);v=bindings(schema,raw)
-    for key,value in [('OWNER_ID','0'),('PANEL_HOST','host.invalid; include bad'),('OWNER_LABEL',"User' + code"),('INSTANCE','override'),('READER_COOKIE',v['SALON_COOKIE'])]:
+    for key,value in [('OWNER_ID','0'),('PANEL_HOST','host.invalid; include bad'),('OWNER_LABEL',"User' + code"),('MAIN_PIN_TITLE',"Title' + code"),('INSTANCE','override'),('READER_COOKIE',v['SALON_COOKIE'])]:
         try:bindings(schema,{**raw,key:value})
         except ValueError:pass
         else:raise AssertionError('Rejected input accepted: '+key)
@@ -110,9 +110,10 @@ def check(d,schema,manifest):
     for f in d.rglob('*'):
         if f.is_file() and not f.is_symlink():assert not re.search(rb'@@[A-Z][A-Z_0-9]*@@',f.read_bytes()),f
     card=(d/'var/www/pi-web-card/home.html').read_text();csp=(ng/'sites-available/instance-site-reader').read_text()
-    assert f'/releases/tag/v{VERSION}">v{VERSION} · Release notes</a>' in card
+    # The card is intentionally unchanged when the installer moves to a new pin.
+    assert '/releases/tag/v0.16.2-rc.5">v0.16.2-rc.5 · Release notes</a>' in card
     assert re.findall(r'<button\b[^>]*\baria-pressed="true"[^>]*>([^<]+)</button>',card)==['curl']
-    assert '<code id="cmd">curl -fsSL https://dimko33.xyz/install | bash</code>' in card
+    assert f'<code id="cmd">curl -fsSL https://{v["SITE_HOST"]}/install | bash</code>' in card
     panel_entry=(ng/'snippets/pi-nikita-site-entry.conf').read_text()
     assert 'location = /_site/installed-release {\n auth_request /_nikita_save_check;' in panel_entry
     for script in re.findall(r'<script\b[^>]*>(.*?)</script>',card,re.I|re.S):

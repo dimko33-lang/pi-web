@@ -1,14 +1,9 @@
 {
-  "addressModes": {
-    "lightcone": "addressed",
-    "moisimeiz": "off",
-    "salon_nikita": "off"
-  },
+  "addressModes": {},
   "addressNames": [
-    "Никита",
-    "Сократ"
+    "Pi"
   ],
-  "browserModel": "deepseek/deepseek-flash",
+  "browserModel": "openai/gpt-6.2-astra",
   "browserSettings": {
     "character": "",
     "customOn": false,
@@ -31,17 +26,10 @@
     "tailPiwepOn": false
   },
   "browserSystem": "",
-  "browserThinking": {
-    "openai/gpt-6-astra": "max",
-    "openai/gpt-6-sol": "off",
-    "openai/gpt-6.1-sol": "low",
-    "openai/gpt-6.1-terra": "off",
-    "openai/gpt-6.2-astra": "low",
-    "openai/gpt-6.2-sol": "xhigh"
-  },
+  "browserThinking": {},
   "catalog": [
     {
-      "backgroundLimit": 100,
+      "backgroundLimit": 40,
       "binding": "PROJECT_PEER",
       "id": "piwep",
       "kind": "group",
@@ -49,55 +37,56 @@
       "tailKey": "tailPiwep"
     },
     {
-      "backgroundLimit": 100,
+      "backgroundLimit": 40,
       "binding": "LAB_PEER",
       "id": "curvelab",
       "kind": "group",
-      "label": "CurveLab",
+      "label": "Project App",
       "tailKey": ""
     },
     {
-      "backgroundLimit": 100,
+      "backgroundLimit": 40,
       "binding": "ARRI_PEER",
       "id": "arri",
       "kind": "group",
-      "label": "ARRI",
+      "label": "Secondary Site",
       "tailKey": ""
     },
     {
-      "backgroundLimit": 200,
+      "backgroundLimit": 40,
       "binding": "LC_PEER",
       "enabledKey": "lightconeReplies",
       "id": "lightcone",
       "kind": "group",
-      "label": "LightCone",
+      "label": "Archive One",
       "tailKey": "tailLightcone"
     },
     {
-      "backgroundLimit": 100,
+      "backgroundLimit": 40,
       "binding": "LAKE_PEER",
       "id": "lake",
       "kind": "group",
-      "label": "Soul Lake",
+      "label": "Discussion",
       "tailKey": ""
     },
     {
-      "backgroundLimit": 0,
+      "backgroundLimit": 40,
       "binding": "SIMEIZ_PEER",
       "id": "moisimeiz",
       "kind": "group",
-      "label": "My Simeiz",
+      "label": "Community",
       "tailKey": "tailMySimeiz"
     },
     {
-      "backgroundLimit": 0,
+      "backgroundLimit": 40,
       "binding": "SALON_PEER",
       "id": "salon_nikita",
       "kind": "group",
-      "label": "Salon Niki",
+      "label": "Salon",
       "tailKey": "tailSalonNikita"
     },
     {
+      "backgroundLimit": 0,
       "binding": "OWNER_ID",
       "id": "owner_dm",
       "kind": "private",
@@ -105,12 +94,14 @@
       "tailKey": "tailDirect"
     },
     {
+      "backgroundLimit": 0,
       "id": "guest_dm",
       "kind": "private_default",
       "label": "Other DMs",
       "tailKey": "tailDirect"
     },
     {
+      "backgroundLimit": 0,
       "binding": "PERSONAL_DM_ID",
       "id": "individual_dm",
       "kind": "private",
@@ -118,6 +109,7 @@
       "tailKey": "tailDirect"
     },
     {
+      "backgroundLimit": 0,
       "binding": "SECOND_DM_ID",
       "id": "individual_2_dm",
       "kind": "private",
@@ -172,7 +164,7 @@
   },
   "profiles": {
     "arri": {
-      "backgroundLimit": 20,
+      "backgroundLimit": 40,
       "backgroundOn": true,
       "baseOn": false,
       "basePrompt": "",
@@ -182,23 +174,23 @@
       "groupOn": true,
       "memory": true,
       "memoryEpoch": "",
-      "memoryLimit": 20,
+      "memoryLimit": 100,
       "memoryResetAt": 0,
       "model": "openai/gpt-6.2-astra",
-      "personLimit": 100,
+      "personLimit": 40,
       "personOn": true,
       "piOn": false,
       "replyMode": "addressed",
       "systemPrompt": false,
       "tail": "",
       "tailOn": false,
-      "textOutput": false,
-      "thinking": "xhigh",
+      "textOutput": true,
+      "thinking": "low",
       "toolsOn": true,
-      "voiceOutput": true
+      "voiceOutput": false
     },
     "curvelab": {
-      "backgroundLimit": 20,
+      "backgroundLimit": 40,
       "backgroundOn": true,
       "baseOn": false,
       "basePrompt": "",
@@ -208,20 +200,20 @@
       "groupOn": true,
       "memory": true,
       "memoryEpoch": "",
-      "memoryLimit": 20,
+      "memoryLimit": 100,
       "memoryResetAt": 0,
       "model": "openai/gpt-6.2-astra",
-      "personLimit": 100,
+      "personLimit": 40,
       "personOn": true,
       "piOn": false,
-      "replyMode": "all",
+      "replyMode": "addressed",
       "systemPrompt": false,
       "tail": "",
       "tailOn": false,
       "textOutput": true,
-      "thinking": "high",
+      "thinking": "low",
       "toolsOn": true,
-      "voiceOutput": true
+      "voiceOutput": false
     },
     "guest_dm": {
       "backgroundLimit": 0,
@@ -232,7 +224,7 @@
       "customPrompt": "",
       "memory": true,
       "memoryEpoch": "",
-      "memoryLimit": 150,
+      "memoryLimit": 100,
       "memoryResetAt": 0,
       "model": "openai/gpt-6.2-astra",
       "personLimit": 0,
@@ -242,7 +234,7 @@
       "tail": "",
       "tailOn": false,
       "textOutput": true,
-      "thinking": "high",
+      "thinking": "low",
       "toolsOn": true,
       "voiceOutput": false
     },
@@ -255,7 +247,7 @@
       "customPrompt": "",
       "memory": true,
       "memoryEpoch": "",
-      "memoryLimit": 150,
+      "memoryLimit": 100,
       "memoryResetAt": 0,
       "model": "openai/gpt-6.2-astra",
       "personLimit": 0,
@@ -265,7 +257,7 @@
       "tail": "",
       "tailOn": false,
       "textOutput": true,
-      "thinking": "high",
+      "thinking": "low",
       "toolsOn": true,
       "voiceOutput": false
     },
@@ -278,7 +270,7 @@
       "customPrompt": "",
       "memory": true,
       "memoryEpoch": "",
-      "memoryLimit": 200,
+      "memoryLimit": 100,
       "memoryResetAt": 0,
       "model": "openai/gpt-6.2-astra",
       "personLimit": 0,
@@ -288,13 +280,13 @@
       "tail": "",
       "tailOn": false,
       "textOutput": true,
-      "thinking": "high",
+      "thinking": "low",
       "toolsOn": true,
-      "voiceOutput": true,
+      "voiceOutput": false,
       "voicePreset": "charon-elder"
     },
     "lake": {
-      "backgroundLimit": 20,
+      "backgroundLimit": 40,
       "backgroundOn": true,
       "baseOn": false,
       "basePrompt": "",
@@ -304,36 +296,10 @@
       "groupOn": true,
       "memory": true,
       "memoryEpoch": "",
-      "memoryLimit": 20,
+      "memoryLimit": 100,
       "memoryResetAt": 0,
       "model": "openai/gpt-6.2-astra",
-      "personLimit": 100,
-      "personOn": true,
-      "piOn": false,
-      "replyMode": "mention_reply",
-      "systemPrompt": false,
-      "tail": "",
-      "tailOn": false,
-      "textOutput": true,
-      "thinking": "low",
-      "toolsOn": true,
-      "voiceOutput": true
-    },
-    "lightcone": {
-      "backgroundLimit": 20,
-      "backgroundOn": true,
-      "baseOn": false,
-      "basePrompt": "",
-      "character": "",
-      "customOn": false,
-      "customPrompt": "",
-      "groupOn": true,
-      "memory": true,
-      "memoryEpoch": "",
-      "memoryLimit": 20,
-      "memoryResetAt": 0,
-      "model": "openai/gpt-6.2-astra",
-      "personLimit": 150,
+      "personLimit": 40,
       "personOn": true,
       "piOn": false,
       "replyMode": "addressed",
@@ -341,12 +307,12 @@
       "tail": "",
       "tailOn": false,
       "textOutput": true,
-      "thinking": "max",
+      "thinking": "low",
       "toolsOn": true,
-      "voiceOutput": true
+      "voiceOutput": false
     },
-    "moisimeiz": {
-      "backgroundLimit": 50,
+    "lightcone": {
+      "backgroundLimit": 40,
       "backgroundOn": true,
       "baseOn": false,
       "basePrompt": "",
@@ -356,18 +322,44 @@
       "groupOn": true,
       "memory": true,
       "memoryEpoch": "",
-      "memoryLimit": 20,
+      "memoryLimit": 100,
       "memoryResetAt": 0,
-      "model": "openai/gpt-6.2-sol",
-      "personLimit": 100,
+      "model": "openai/gpt-6.2-astra",
+      "personLimit": 40,
       "personOn": true,
       "piOn": false,
-      "replyMode": "mention_reply",
+      "replyMode": "addressed",
       "systemPrompt": false,
       "tail": "",
       "tailOn": false,
       "textOutput": true,
-      "thinking": "xhigh",
+      "thinking": "low",
+      "toolsOn": true,
+      "voiceOutput": false
+    },
+    "moisimeiz": {
+      "backgroundLimit": 40,
+      "backgroundOn": true,
+      "baseOn": false,
+      "basePrompt": "",
+      "character": "",
+      "customOn": false,
+      "customPrompt": "",
+      "groupOn": true,
+      "memory": true,
+      "memoryEpoch": "",
+      "memoryLimit": 100,
+      "memoryResetAt": 0,
+      "model": "openai/gpt-6.2-astra",
+      "personLimit": 40,
+      "personOn": true,
+      "piOn": false,
+      "replyMode": "addressed",
+      "systemPrompt": false,
+      "tail": "",
+      "tailOn": false,
+      "textOutput": true,
+      "thinking": "low",
       "toolsOn": true,
       "voiceOutput": false
     },
@@ -389,12 +381,12 @@
       "tail": "",
       "tailOn": false,
       "textOutput": true,
-      "thinking": "max",
+      "thinking": "low",
       "toolsOn": true,
-      "voiceOutput": true
+      "voiceOutput": false
     },
     "piwep": {
-      "backgroundLimit": 20,
+      "backgroundLimit": 40,
       "backgroundOn": true,
       "baseOn": false,
       "basePrompt": "",
@@ -404,10 +396,10 @@
       "groupOn": true,
       "memory": true,
       "memoryEpoch": "",
-      "memoryLimit": 20,
+      "memoryLimit": 100,
       "memoryResetAt": 0,
       "model": "openai/gpt-6.2-astra",
-      "personLimit": 150,
+      "personLimit": 40,
       "personOn": true,
       "piOn": false,
       "replyMode": "addressed",
@@ -415,12 +407,12 @@
       "tail": "",
       "tailOn": false,
       "textOutput": true,
-      "thinking": "max",
+      "thinking": "low",
       "toolsOn": true,
-      "voiceOutput": true
+      "voiceOutput": false
     },
     "salon_nikita": {
-      "backgroundLimit": 20,
+      "backgroundLimit": 40,
       "backgroundOn": true,
       "baseOn": false,
       "basePrompt": "",
@@ -430,10 +422,10 @@
       "groupOn": true,
       "memory": true,
       "memoryEpoch": "",
-      "memoryLimit": 20,
+      "memoryLimit": 100,
       "memoryResetAt": 0,
       "model": "openai/gpt-6.2-astra",
-      "personLimit": 100,
+      "personLimit": 40,
       "personOn": true,
       "piOn": false,
       "replyMode": "addressed",
@@ -441,9 +433,9 @@
       "tail": "",
       "tailOn": false,
       "textOutput": true,
-      "thinking": "high",
+      "thinking": "low",
       "toolsOn": true,
-      "voiceOutput": true
+      "voiceOutput": false
     }
   },
   "roleFiles": {
@@ -519,12 +511,6 @@
     "tailPiwep": "",
     "tailPiwepOn": false
   },
-  "telegramThinking": {
-    "openai/gpt-6-astra": "max",
-    "openai/gpt-6-sol": "off",
-    "openai/gpt-6.1-sol": "low",
-    "openai/gpt-6.1-terra": "off",
-    "openai/gpt-6.2-astra": "low"
-  },
+  "telegramThinking": {},
   "title": "Nikita"
 }

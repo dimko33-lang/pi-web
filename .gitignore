@@ -14,6 +14,8 @@
 !/rootfs/etc/tmpfiles.d/nikita-owner-json.conf
 !/rootfs/etc/tmpfiles.d/pi-curvelab-web.conf
 !/rootfs/etc/systemd/system/nikita-notes.socket
+!/rootfs/etc/systemd/system/nikita-notes-publisher.service
+!/rootfs/etc/systemd/system/nikita-notes-publisher.socket
 !/rootfs/etc/systemd/system/nikita-notes@.service
 !/docs/features.md
 !/docs/index.html
@@ -38,6 +40,7 @@
 !/docs/server-start.sh
 !/docs/social-preview.png
 !/docs/ubuntu-install.md
+!/docs/checked-core.md
 !/docs/uninstall.sh
 !/rootfs/etc/nginx/conf.d/00-map-size.conf
 !/rootfs/etc/nginx/conf.d/instance-site-access.conf
@@ -278,6 +281,7 @@
 !/rootfs/srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/qwen_tts.py
 !/rootfs/srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/reaction_followup.py
 !/rootfs/srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/read_chat.py
+!/rootfs/srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/room_rich_pins.py
 !/rootfs/srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/recent_context.py
 !/rootfs/srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/reply_delivery.py
 !/rootfs/srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/requirements.lock
@@ -307,6 +311,10 @@
 !/rootfs/usr/local/lib/pi-tools/policy.json
 !/rootfs/usr/local/lib/pi-tools/profile_prompt.py
 !/rootfs/usr/local/lib/pi-tools/registry.ts
+!/rootfs/usr/local/lib/pi-tools/pi-stdin.mjs
+!/rootfs/usr/local/lib/pi-tools/pi-turn-runner.py
+!/rootfs/usr/local/lib/nikita-notes-publisher/
+!/rootfs/usr/local/lib/nikita-notes-publisher/notes_publisher.py
 !/rootfs/usr/local/lib/pi-curvelab/preview.py
 !/rootfs/usr/local/lib/pi-curvelab/preview.mjs
 !/rootfs/usr/local/lib/pi-nikita-notes/
@@ -391,12 +399,12 @@
 !/tools/apt_wait.py
 !/tools/content_boundary.py
 !/tools/install_config.py
-!/tools/notes_publisher.py
 !/tools/pack_release.py
 !/tools/panel-smoke.py
 !/tools/prepare.py
 !/tools/test_installer.py
 !/tools/test_notes.py
+!/tools/test_checked_core.py
 !/tools/test_pi_runtime.py
 !/tools/test_projects.py
 !/tools/test_web_read.py

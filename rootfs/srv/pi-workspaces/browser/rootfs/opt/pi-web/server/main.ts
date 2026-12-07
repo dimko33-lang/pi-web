@@ -541,8 +541,7 @@ for (const field of ['data','inspection'] as const) {
   if (new Set(tgAccounts.map(a=>fs.existsSync(a[field])?fs.realpathSync(a[field]):path.resolve(a[field]))).size!==tgAccounts.length) throw Error('Shared Telegram account path: '+field);
 }
 const privatePanel=Boolean(process.env.PI_WEB_PASSWORD || process.env.PI_WEB_PASSWORD_HASH);
-if (privatePanel) app.use('/api/core-review',requireAuth,coreReviewRouter({verified:'/run/pi-core-review',
-  decisions:'/run/pi-core-decisions',verifierUid:0,owner:hasOwnerSession}));
+if (privatePanel) app.use('/api/core-review',requireAuth,coreReviewRouter({verifierUid:0,owner:hasOwnerSession}));
 function tgIdentity(a:typeof tgAccounts[number]) { try { return JSON.parse(fs.readFileSync(a.identity,'utf8')).account_id; } catch(e) { if ((e as NodeJS.ErrnoException).code==='ENOENT') return null; throw e; } }
 app.get('/api/telegram/accounts',requireAuth,(_req,res)=>res.set('Cache-Control','no-store').json({original:originalAccount.key,accounts:tgAccounts.map(a=>({key:a.key,label:a.label,identity:tgIdentity(a)}))}));
 const SETTINGS_DEF = { customOn: true, customPrompt: '', character: '', memory: true, systemPrompt: true, root: false,
@@ -708,7 +707,7 @@ for (const account of tgAccounts) {
       memoryEpoch: saved.memoryEpoch || 'initial', memoryResetAt: saved.memoryResetAt || 0 };
   }
  });
- ownerTargets.push(()=>profiles.ownerTargets(account.key));
+ ownerTargets.push(()=>profiles.ownerTargets(account.key,account===originalAccount));
  app.use(account===originalAccount?[prefix+'/profiles','/api/conversation-profiles']:prefix+'/profiles',requireAuth,profiles);
 }
 // Each native document still passes the original owner gate. Only top-level browser

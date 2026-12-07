@@ -65,6 +65,7 @@ def bindings(schema, values):
         elif t.startswith('hex'):good=re.fullmatch(r'[a-f0-9]{'+str(int(t[3:]))+'}',x)
         elif t=='identifier':good=re.fullmatch(r'[A-Za-z0-9_-]{1,100}',x)
         elif t=='label':good=len(x)<=64 and x.strip()==x and any(c.isalpha() for c in x) and all(c.isalpha() or c in ' -' for c in x)
+        elif t=='pin-title':good=len(x)<=96 and x.strip()==x and any(c.isalpha() for c in x) and all(c.isalnum() or c in ' -—' for c in x)
         else:good=False
         if not good:raise ValueError('Invalid '+k)
     for t in ('integer','secret64'):

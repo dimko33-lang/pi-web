@@ -12,10 +12,10 @@ import sys
 from agent_runtime import Runtime, AUTHORIZED_CHATS, CURVELAB_CHAT_ID
 from reaction_followup import ReactionFollowup
 from telegram_blocks import message_parts, verify_blocks
-from urllib.parse import urlparse
+from rich_replies import rich_markdown
 
 from typing_client import TelegramClient
-from telethon import events, functions, types, utils
+from telethon import errors, events, functions, types, utils
 from config import API_ID, API_HASH, SESSION
 from approval_state import State, OWNER_ID, owner_private, command
 
@@ -35,69 +35,65 @@ log = logging.getLogger('nikita')
 
 
 def telegram_ref(ref):
-    """Return an entity reference and optional message ID, without joining chats."""
-    if isinstance(ref, int):
-        return ref, None
-    ref = str(ref).strip().rstrip('.,)')
-    if ref.lower() in ALIASES:
-        return telegram_ref(ALIASES[ref.lower()])
-    if ref.startswith(('https://', 'http://')):
-        url = urlparse(ref)
-        if url.hostname not in ('t.me', 'telegram.me') or url.query:
-            raise ValueError('Нужна прямая Telegram-ссылка без параметров комментариев.')
-        parts = url.path.strip('/').split('/')
-        if parts[0] == 's':
-            parts = parts[1:]
-        if parts[0] == 'c' and len(parts) >= 2 and parts[1].isdigit():
-            entity = int('-100' + parts[1]); rest = parts[2:]
-        elif re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{3,}', parts[0]):
-            entity = parts[0]; rest = parts[1:]
-        else:
-            raise ValueError('Не могу прочитать приглашение. Нужна ссылка на чат или сообщение.')
-        if rest and not all(p.isdigit() for p in rest):
-            raise ValueError('Неизвестный формат ссылки.')
-        return entity, int(rest[-1]) if rest else None
-    if ref.lstrip('-').isdigit():
-        return int(ref), None
-    if re.fullmatch(r'@?[A-Za-z][A-Za-z0-9_]{3,}', ref):
-        return ref.lstrip('@'), None
-    raise ValueError('Уточни чат ссылкой или @именем.')
+    """Keep the shared account adapter's parser; aliases never confer read authority."""
+    from telegram_search import locator
+    if isinstance(ref, str):
+        ref = ALIASES.get(ref.strip().casefold(), ref)
+    return locator(ref)
 
 
-def describe_message(msg):
+def describe_message(msg, *, rich=None):
     sender = getattr(msg, 'sender', None)
     name = utils.get_display_name(sender) if sender else str(msg.sender_id)
     text = msg.message or ''
-    # Native Telegram articles have no ordinary message text.
-    rich = getattr(msg, 'rich_message', None)
+    rich = rich if rich is not None else getattr(msg, 'rich_message', None)
     if rich:
-        text += '\n[Telegram-статья] ' + str(rich.to_dict())[:10000]
+        text += ('\n\n' if text else '') + ('[Telegram вернул только превью; полный текст недоступен. Прочитай сообщение отдельно по ссылке.]'
+            if rich.part else rich_markdown(rich))
     if msg.media:
         text += '\n[Вложение: ' + type(msg.media).__name__ + '; содержимое не распознано]'
     if getattr(msg, 'action', None):
         text += '\n[Событие Telegram] ' + str(msg.action.to_dict())[:2000]
     if not text.strip():
-        text = '[Служебное сообщение или объект без текста]' 
-    return {'id': msg.id, 'sender': name, 'date': str(msg.date),
-            'reply_to': msg.reply_to_msg_id, 'text': text[:12000]}
+        text = '[Служебное сообщение или объект без текста]'
+    row = {'id': msg.id, 'sender': name, 'date': str(msg.date), 'reply_to': msg.reply_to_msg_id, 'text': text}
+    if rich:
+        row['text_complete'] = not bool(rich.part)
+    return row
 
 
-async def read_chat(client, state, reference=None, limit=15, offset_id=0, *, origin=None):
-    from telegram_search import public
+async def read_complete_rich(client, entity, message, visible):
+    rich = getattr(message, 'rich_message', None)
+    if rich is None or not rich.part:
+        return rich
+    response = await asyncio.wait_for(client(functions.messages.GetRichMessageRequest(peer=entity, id=message.id)), 8)
+    matches = [m for m in getattr(response, 'messages', ()) if m.id == message.id
+               and getattr(m, 'peer_id', None) == message.peer_id and visible(m)]
+    complete = getattr(matches[0], 'rich_message', None) if len(matches) == 1 else None
+    if complete is None or complete.part:
+        raise ValueError(f'Telegram не вернул полный текст статьи #{message.id}; превью не выдаю за статью.')
+    return complete
+
+
+async def read_chat(client, state, reference=None, limit=15, offset_id=0, *, origin=None, shared=False):
+    from telegram_search import public, resolve
     if isinstance(offset_id, bool) or not isinstance(offset_id, int) or offset_id < 0:
         raise ValueError('offset_id must be a non-negative integer')
-    focus = state.get('focus')
+    focus = (state.get('read_focus') if shared else None) or state.get('focus')
     if reference is None:
-        if not focus:
+        reference = focus['chat_id'] if focus else origin
+        if reference is None:
             raise ValueError('Какой чат прочитать? Пришли ссылку: выбранного чата пока нет.')
-        reference = focus['chat_id']
-    ref, message_id = telegram_ref(reference)
-    entity = await client.get_entity(ref)
+    if isinstance(reference, str):
+        reference = ALIASES.get(reference.strip().casefold(), reference)
+    entity, message_id = await asyncio.wait_for(resolve(client, reference, origin,
+        allow_joined=shared or origin is None), 20)
     chat_id = utils.get_peer_id(entity)
-    if chat_id >= 0:
-        raise ValueError('Здесь читаем группы и каналы, а не чужие личные переписки.')
-    if origin is not None and chat_id != origin and not public(entity):
-        raise ValueError('A group turn may read only its current group or a public source')
+    cross_chat = chat_id != origin
+
+    def visible(message):
+        return message and getattr(message, 'chat_id', chat_id) == chat_id and (
+            not cross_chat or not getattr(message, 'noforwards', False))
     title = getattr(entity, 'title', str(chat_id))
     limit = max(1, min(int(limit), 30))
     topic_id = focus.get('topic_id') if focus and focus['chat_id'] == chat_id else None
@@ -105,7 +101,7 @@ async def read_chat(client, state, reference=None, limit=15, offset_id=0, *, ori
     target = None
     if message_id:
         target = await client.get_messages(entity, ids=message_id)
-        if not target:
+        if not visible(target):
             raise ValueError('Сообщение по ссылке удалено или недоступно.')
         if isinstance(getattr(target, 'action', None), types.MessageActionTopicCreate):
             topic_id = target.id
@@ -113,30 +109,51 @@ async def read_chat(client, state, reference=None, limit=15, offset_id=0, *, ori
         elif getattr(getattr(target, 'reply_to', None), 'forum_topic', False):
             topic_id = target.reply_to.reply_to_top_id or target.reply_to.reply_to_msg_id
             root = await client.get_messages(entity, ids=topic_id)
-            topic_title = getattr(getattr(root, 'action', None), 'title', str(topic_id))
+            topic_title = getattr(getattr(root, 'action', None), 'title', str(topic_id)) if visible(root) else None
         else:
             topic_id = None
             topic_title = None
     kwargs = {'reply_to': topic_id} if topic_id else {}
-    page = await client.get_messages(entity, limit=limit, offset_id=offset_id, **kwargs)
-    messages = list(reversed(page))
+    # A link to an older ordinary message needs nearby history, not today's latest page.
+    page_offset = offset_id or (message_id + 1 if shared and target and not topic_id else 0)
+    page = await client.get_messages(entity, limit=limit, offset_id=page_offset, **kwargs)
+    messages = [message for message in reversed(page) if visible(message)]
     if target and not offset_id:
         if target.id not in {m.id for m in messages}:
             messages.append(target)
         if target.reply_to_msg_id and target.reply_to_msg_id not in {m.id for m in messages}:
             parent = await client.get_messages(entity, ids=target.reply_to_msg_id)
-            if parent:
+            if visible(parent):
                 messages.append(parent)
     if topic_title:
         title += ' / ' + topic_title
     focus = {'chat_id': chat_id, 'title': title, 'reply_to': message_id or topic_id,
              'topic_id': topic_id, 'topic_title': topic_title}
-    state.set('focus', focus)
-    return {'chat': focus, 'requested_message': message_id,
-            'page_count': len(page),
-            'next_offset_id': min((m.id for m in page), default=None),
-            'exhausted': len(page) < limit,
-            'messages': [describe_message(m) for m in messages]}
+    # Read-only sharing must not select a new private destination for drafts.
+    if shared:
+        state.set('read_focus', focus)
+    if not shared or not cross_chat or public(entity):
+        state.set('focus', focus)
+    rows = []
+    try:
+        async with asyncio.timeout(35):
+            for message in messages:
+                try:
+                    rich = await read_complete_rich(client, entity, message, visible)
+                except (TimeoutError, errors.RPCError, ValueError) as exc:
+                    if message.id == message_id:
+                        raise ValueError(f'Полный текст статьи #{message.id} недоступен в Telegram; превью не выдаю за статью.') from exc
+                    rich = None  # The row explicitly marks the known partial article, not its preview text.
+                rows.append(describe_message(message, rich=rich))
+    except TimeoutError as exc:
+        raise ValueError('Не удалось дочитать полные статьи за отведённое время. Уменьши limit или укажи прямую ссылку.') from exc
+    result = {'chat': focus, 'requested_message': message_id,
+              'page_count': len(page),
+              'next_offset_id': min((m.id for m in page), default=None),
+              'exhausted': len(page) < limit, 'messages': rows}
+    if len(json.dumps(result, ensure_ascii=False).encode('utf-16-le')) // 2 > 1_900_000:
+        raise ValueError('Страница не помещается целиком. Уменьши limit или прочитай статью отдельно по ссылке.')
+    return result
 
 
 class ModelError(RuntimeError):
@@ -770,24 +787,26 @@ async def main():
 
     # Prime the update stream on this connection, including the project's channel.
     await client.get_dialogs(limit=100)
-    latest = await client.get_messages(-@@PROJECT_PEER@@, limit=1)
-    after_id = latest[0].id if latest else 0
-    poll_task = asyncio.create_task(poll_project_channel(client, runtime, after_id))
-    lightcone_task = asyncio.create_task(poll_lightcone(client, runtime))
+    poll_task = None
+    if -@@PROJECT_PEER@@:
+        latest = await client.get_messages(-@@PROJECT_PEER@@, limit=1)
+        after_id = latest[0].id if latest else 0
+        poll_task = asyncio.create_task(poll_project_channel(client, runtime, after_id))
+        log.info('Project channel polling enabled after_id=%s interval=5s (no old-message replay)', after_id)
+    lightcone_task = asyncio.create_task(poll_lightcone(client, runtime)) if -@@LC_PEER@@ else None
     curvelab_task = None
-    try:
-        latest_curvelab = await client.get_messages(CURVELAB_CHAT_ID, limit=1)
-        curvelab_after = latest_curvelab[0].id if latest_curvelab else 0
-        curvelab_task = asyncio.create_task(poll_project_channel(client, runtime, curvelab_after, CURVELAB_CHAT_ID))
-        log.info('CurveLab polling enabled after_id=%s (no old-message replay)', curvelab_after)
-    except Exception:
-        log.exception('CurveLab polling unavailable; push handler remains enabled')
-    log.info('Project channel polling enabled after_id=%s interval=5s (no old-message replay)', after_id)
+    if CURVELAB_CHAT_ID:
+        try:
+            latest_curvelab = await client.get_messages(CURVELAB_CHAT_ID, limit=1)
+            curvelab_after = latest_curvelab[0].id if latest_curvelab else 0
+            curvelab_task = asyncio.create_task(poll_project_channel(client, runtime, curvelab_after, CURVELAB_CHAT_ID))
+            log.info('Project app chat polling enabled after_id=%s (no old-message replay)', curvelab_after)
+        except Exception:
+            log.exception('Project app chat polling unavailable; push handler remains enabled')
     log.info('Runtime=pi-private-sessions access=owner-and-invited groups=silent; project channel auto-reply=pi web chat')
     try:
         await client.run_until_disconnected()
     finally:
-        poll_task.cancel()
         tasks = [task for task in (poll_task, lightcone_task, curvelab_task, reader_task) if task]
         for task in tasks:
             task.cancel()

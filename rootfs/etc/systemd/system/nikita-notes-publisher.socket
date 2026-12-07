@@ -1,0 +1,13 @@
+[Unit]
+Description=Private local Nikita Notes publisher socket
+
+[Socket]
+ListenStream=/var/lib/nikita-notes/publisher.sock
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+RemoveOnStop=yes
+Backlog=8
+
+[Install]
+WantedBy=sockets.target

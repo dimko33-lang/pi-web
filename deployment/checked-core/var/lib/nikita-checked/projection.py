@@ -1,7 +1,10 @@
 """Fixed unit projections for the existing detached updater. Bind selected bytes per unit; never overwrite the host interpreter or worker-owned files."""
 from pathlib import Path
+import stat
 from layout import E,P,T,U,IPC,SINGLES,DIRS,TG_READER,HOST_TAILS
 SEALED='/run/nikita-checked-engine'
+# The panel review reader belongs to the existing independent verifier, not the bundle it approves.
+REVIEW_READER=Path('/var/lib/nikita-checked/candidate')/P.relative_to('/')/'server/core-review.ts'
 
 def mounts(unit,loaded,gen):
  def src(p):return loaded/p.relative_to('/')
@@ -13,7 +16,13 @@ def mounts(unit,loaded,gen):
  if unit=='pi-nikita.service':fixed=system+[DIRS['node'],DIRS['pi'],DIRS['panel-node'],T,P/'public',P/'server',P/'package.json',P/'package-lock.json']
  elif unit=='curvelab-runner@.service':fixed=system+[DIRS['python-lib'],T,Path('/usr/local/lib/curvelab-runner.py'),Path('/usr/local/lib/pi-project-storage.py')]
  else:raise ValueError('Unexpected unit')
- return [(src(p),str(p)) for p in fixed]
+ paths=[(src(p),str(p)) for p in fixed]
+ if unit=='pi-nikita.service':
+  st=REVIEW_READER.lstat()
+  if not stat.S_ISREG(st.st_mode) or st.st_uid or st.st_nlink!=1 or st.st_mode&0o022:
+   raise ValueError('Unprotected panel review reader')
+  paths.append((REVIEW_READER,str(P/'server/core-review.ts')))
+ return paths
 
 def unit_text(unit,loaded,gen,credential):
  lines=['[Service]']

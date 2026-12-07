@@ -2,7 +2,9 @@
 import hashlib,json,os,shutil,stat,subprocess,sys,tarfile,tempfile
 from pathlib import Path,PurePosixPath
 HERE=Path(__file__).resolve().parent;sys.path.insert(0,str(HERE/'candidate/usr/local/lib/pi-tools'));import checked_versions as v
-E=Path('/srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent');P=Path('/srv/pi-workspaces/browser/rootfs/opt/pi-web');T=Path('/usr/local/lib/pi-tools');IPC=Path('/usr/local/lib/pi-telegram');U=Path('/etc/systemd/system');DRAFT=json.loads((HERE/'source-draft.json').read_bytes())['changes']; STORE=HERE/'versions'
+E=Path('/srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent');P=Path('/srv/pi-workspaces/browser/rootfs/opt/pi-web');T=Path('/usr/local/lib/pi-tools');IPC=Path('/usr/local/lib/pi-telegram');U=Path('/etc/systemd/system');STORE=HERE/'versions'
+
+def draft():return json.loads((HERE/'source-draft.json').read_bytes())['changes']
 # Preserve path layout, including the venv's external interpreter and the ELF loader. No account store or user HOME.
 DIRS={'venv':E/'venv','python-lib':Path('/usr/lib/python3.12'),'native-libs':Path('/usr/lib/x86_64-linux-gnu'),'node':Path('/opt/node22'),'pi':Path('/opt/pi-web-runtime'),'panel-node':P/'node_modules','decoder':E/'media-decoder','math':E/'mathrender','notes':Path('/usr/local/lib/pi-nikita-notes')}
 SINGLES=[Path('/usr/bin/python3.12'),Path('/usr/bin/python3'),Path('/usr/bin/env'),Path('/usr/local/bin/node'),Path('/usr/local/bin/pi'),Path('/usr/lib64/ld-linux-x86-64.so.2'),Path('/etc/python3.12/sitecustomize.py')]
@@ -17,8 +19,12 @@ def private_source(p):return p.name in ('config.py',) or p.name.startswith('.') 
 
 def entries():
  files=set(p for p in E.iterdir() if p.suffix in ('.py','.ts') and not private_source(p));files.update([TG_READER,IPC/'account_ipc.py',IPC/'original_service.py',Path('/usr/local/lib/nikita-salon-piwep.py'),Path('/usr/local/lib/nikita-salon-history.py'),P/'package.json',P/'package-lock.json'])
+ files.update([Path('/usr/local/lib/curvelab-runner.py'),Path('/usr/local/lib/pi-project-storage.py')])
+ # Some changes do not touch the runner or its unit overlays; they still need a full projection.
+ for rel in ('tg-agent.service.d/profile-account.conf','curvelab-runner@.service.d/profile-versions.conf'):
+  if (U/rel).is_file():files.add(U/rel)
  for root in [P/'server',P/'public',T]:files.update(p for p in root.rglob('*') if p.is_file() and not private_source(p))
- for r in DRAFT:
+ for r in draft():
   if r['before'] is not None:files.add(Path(r['path']))
  return sorted(files)
 
@@ -55,7 +61,7 @@ def build():
  if STORE.exists() or not str(HERE).startswith('/root/nikita-core-check.') or os.getuid()!=0:raise ValueError('Private empty staging required')
  if shutil.disk_usage(HERE).free<6_500_000_000:raise ValueError('Insufficient staging space')
  STORE.mkdir();c=STORE/'core';c.mkdir();g=c/'generations';g.mkdir();(c/'spent').mkdir();build=HERE/'build';build.mkdir();env=build/'environment';env.mkdir();code=build/'code';code.mkdir();paths=entries()
- for r in DRAFT:
+ for r in draft():
   p=Path(r['path']);assert (sha(p) if p.is_file() else None)==r['before'] and not p.is_symlink(),p
   assert sha(HERE/'candidate'/str(p).lstrip('/'))==r['candidate'],p
  for p in paths:copy_code(code,p,p)
@@ -63,7 +69,7 @@ def build():
  (build/'platform.sha256').write_text(platform());archive(env/'system.tar',SINGLES);archive(env/'tails.tar',HOST_TAILS)
  for key,p in DIRS.items():archive(env/(key+'.tar'),[p]);print('sealed',key,flush=True)
  base,_=v.bundle_identity(build,'core');build.rename(g/base);subprocess.run(['cp','-a','--reflink=auto',str(g/base),str(build)],check=True)
- for r in DRAFT:
+ for r in draft():
   p=Path(r['path']);copy_code(build/'code',p,HERE/'candidate'/str(p).lstrip('/'))
  target,_=v.bundle_identity(build,'core');build.rename(g/target);store=version_store();v.put(store.statefile,dict(active=base,previous=None,pending=None));v.put(HERE/'pair.json',{'base':base,'target':target});print('pair',base,target,'code members',len(paths),flush=True)
 
@@ -84,21 +90,26 @@ def read_tar(path):
 def materialize(key,dest):
  st=version_store();st.verified(key);gen=st.root/'generations'/key
  if dest.exists():raise ValueError('Materialize into an empty, independently owned directory')
- dest.mkdir(mode=0o755);links={};members=set()
+ dest.mkdir(mode=0o755);dest.chmod(0o755);links={};members=set();dirs={dest}
+ def mkdirs(p):
+  # Bind-mounted children must be traversable even when the operator uses umask 077.
+  if p not in dirs:
+   mkdirs(p.parent);p.mkdir(mode=0o755);p.chmod(0o755);dirs.add(p)
  for arc in sorted((gen/'environment').glob('*.tar*')):
   with read_tar(arc) as t:
    for m in t:
     rel=PurePosixPath(m.name)
     if rel.is_absolute() or '..' in rel.parts or not rel.parts or m.name in members:raise ValueError('Bad archive path')
-    members.add(m.name);p=dest/rel;p.parent.mkdir(parents=True,exist_ok=True,mode=0o755)
-    if m.isdir():p.mkdir(exist_ok=True,mode=0o755)
+    members.add(m.name);p=dest/rel;mkdirs(p.parent)
+    if m.isdir():mkdirs(p)
     elif m.isfile():
      with p.open('xb') as out:shutil.copyfileobj(t.extractfile(m),out,1024*1024)
      p.chmod(m.mode&0o755)
     elif m.issym():links[p]=m.linkname
     else:raise ValueError('Bad archive member')
  for p in (gen/'code').rglob('*'):
-  if p.is_file():copy_code(dest,Path('/')/p.relative_to(gen/'code'),p)
+  if p.is_file():
+   rel=p.relative_to(gen/'code');mkdirs((dest/rel).parent);copy_code(dest,Path('/')/rel,p)
  # No writes through archive links. Even an absolute symlink is resolved only in the service's own root.
  for p,s in links.items():p.symlink_to(s)
  return dest
@@ -108,7 +119,7 @@ def audit_payload(key,dest):
  def compare(rel,kind,mode,source=None,link=None):
   nonlocal files,total
   p=dest/rel;s=p.lstat();seen.add(rel)
-  if kind=='dir':assert stat.S_ISDIR(s.st_mode) and s.st_uid==0 and not s.st_mode&0o022,rel
+  if kind=='dir':assert stat.S_ISDIR(s.st_mode) and s.st_uid==0 and stat.S_IMODE(s.st_mode)==0o755,rel
   elif kind=='link':assert stat.S_ISLNK(s.st_mode) and os.readlink(p)==link,rel
   else:
    assert stat.S_ISREG(s.st_mode) and s.st_uid==0 and s.st_nlink==1 and stat.S_IMODE(s.st_mode)==mode,rel

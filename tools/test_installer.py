@@ -92,11 +92,14 @@ def main():
             assert mf['files'][path]['mode']=='0644' and ownership['files'][path]=={'mode':'0644','user':'root','group':'root'}
     assert all(seed[n][1] in (0o600,0o640) for n in [B+'/etc/site-entry.json',B+'/etc/pi-web.env']);assert not any(p.endswith(('.session','/telegram-client.json','/telegram-enrolled','/auth.json','/google-key','/anam-key','/heygen-key')) for p in seed)
     entries=catalog(cfg)
-    assert [p['label'] for p in entries]==['Pi Web','CurveLab','ARRI','LightCone','Soul Lake','My Simeiz','Salon Niki','My DM','Other DMs',cfg['personalLabel'],cfg['bindings']['SECOND_DM_LABEL']]
+    assert [p['label'] for p in entries]==['Pi Web','Project App','Secondary Site','Archive One','Discussion','Community','Salon','My DM','Other DMs',cfg['personalLabel'],cfg['bindings']['SECOND_DM_LABEL']]
     assert all(p['chatId'] is None for p in entries) and cfg['bindings']['OWNER_ID'] is None
+    assert seed[APP+'/data/browser-model.txt'][0].startswith('openai/')
+    profiles=json.loads(seed[DATA+'/conversation-profiles.json'][0])['profiles']
+    assert all(p['model'].startswith('openai/') and not any(p[k] for k in ('character','basePrompt','customPrompt','tail')) for p in profiles.values())
     assert not any('identity-bound' in path or 'user0.json' in path for path in seed)
     bound=instance('install.example',{'LAB_PEER':'1002000009876','PERSONAL_DM_LABEL':'Fixture Person','PERSONAL_DM_ID':'142','SECOND_DM_ID':'143','SECOND_DM_LABEL':'Fixture Friend'})
-    assert [(p['label'],p['chatId']) for p in catalog(bound) if p['chatId']]==[('CurveLab',-1002000009876),('Fixture Person',142),('Fixture Friend',143)]
+    assert [(p['label'],p['chatId']) for p in catalog(bound) if p['chatId']]==[('Project App',-1002000009876),('Fixture Person',142),('Fixture Friend',143)]
     assert 'dm_142' in json.loads(seeds(bound)[DATA+'/conversation-profiles.json'][0])['profiles']
     for name in DEFER:
         gate=name.replace('.timer','.service');assert 'ConditionPathExists' in seed['/etc/systemd/system/'+gate+'.d/99-enrollment.conf'][0]
