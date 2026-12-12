@@ -28,6 +28,8 @@ def main():
     app=runpy.run_path(str(src/'usr/local/lib/curvelab-release.py'));fn=app['release'];g=fn.__globals__
     with tempfile.TemporaryDirectory() as tmp:
         base=Path(tmp)/'volume';routes=Path(tmp)/'routes';work=base/'work';work.mkdir(parents=True);routes.mkdir();initial=(src/'etc/curvelab-route/upstream.conf').read_text().replace('/etc/curvelab-route',str(routes));(routes/'upstream.conf').write_text(initial);calls=[]
+        config=Path(tmp)/'editor.env'
+        config.write_text('EDITOR_PUBLIC_VIEW=0\n')
         def fake(args,check=True):
             calls.append(list(args))
             if args[0]=='/usr/bin/rsync':
@@ -40,16 +42,21 @@ def main():
                 if '--env-file' in args:
                     env=Path(args[args.index('--env-file')+1])
                     if '--network=none' in args:
-                        assert env.parent.parent == base and 'EDITOR_PUBLIC_VIEW=0' in env.read_text()
+                        assert env.parent.parent == base and config.read_text() in env.read_text()
                     else:assert str(env)=='/etc/curvelab-editor.env'
         health_calls=[]
         def healthy(slot,status,**options):health_calls.append((slot,status,options))
-        with patch.dict(g,{'BASE':base,'WORK':work,'ROUTES':routes,'call':fake,'health':healthy}),patch('os.path.ismount',return_value=True),patch('os.chown'):
+        with patch.dict(g,{'BASE':base,'WORK':work,'ROUTES':routes,'call':fake,'health':healthy,'EDITOR_ENV':config}),patch('os.path.ismount',return_value=True),patch('os.chown'):
             try:fn('publish')
             except ValueError:pass
             else:raise AssertionError('Published empty app')
             assert initial==(routes/'upstream.conf').read_text();(work/'package.json').write_text('{"name":"test-only"}')
-            (work/'marker').write_text('first');fn('check');assert initial==(routes/'upstream.conf').read_text()
+            (work/'marker').write_text('first')
+            for flag,expected in [(0,401),(1,200)]:
+                config.write_text(f'EDITOR_PUBLIC_VIEW={flag}\n')
+                assert fn('check')['anonymous_status']==expected
+                assert health_calls[-1][2]['public']==bool(flag)
+                assert initial==(routes/'upstream.conf').read_text()
             first=fn('publish')['live'];assert (base/('release-'+first)/'marker').read_text()=='first';(work/'marker').write_text('next');second=fn('publish')['live'];assert second!=first and (base/('release-'+second)/'marker').read_text()=='next'
             assert fn('rollback')['live']==first and fn('withdraw')['withdrawn'];assert fn('rollback')['live']==first
             before=(routes/'upstream.conf').read_bytes()
@@ -62,12 +69,19 @@ def main():
     from unittest.mock import Mock
     hdr=Message();hdr['Content-Type']='text/html';hdr['Location']='/'
     hdr['Set-Cookie']='curvelab_editor_session=1.'+'a'*64+'; HttpOnly'
-    anon=(401,hdr,b''); login=(303,hdr,b''); editor=(200,hdr,b'<button id="btnMenu"></button><svg id="canvas"></svg>')
-    for responses, ok in [([anon,login,editor],True), ([editor]*30,False), ([anon,anon],False),
-                           ([anon,login,(200,hdr,b'not the editor')],False), ([(503,hdr,b'')]*30,False)]:
-        with patch.dict(g,{'editor_get':Mock(side_effect=responses)}), patch('time.sleep'):
-            try:assert app['health']('check',200,password='test-only') is None
-            except ValueError as exc:assert not ok and 'test-only' not in str(exc)
-            else:assert ok
-    print('Workshop inventory, private editor authentication, project snapshots and release transitions passed (mocked Docker/nginx).')
+    denied=(401,hdr,b''); login=(303,hdr,b''); invalid=(200,hdr,b'not an editor')
+    viewer=(200,hdr,b'<button id="btnMenu"></button><svg id="canvas"></svg>')
+    editor=(200,hdr,viewer[2]+b'<!-- editor-owner:start -->')
+    for public in (False,True):
+        anon,wrong=(viewer,denied) if public else (denied,viewer)
+        for responses,ok in [([anon,login,editor],True), ([wrong]*30,False), ([anon,denied],False),
+                             ([anon,login,invalid],False), ([anon,login,viewer],False),
+                             ([invalid]*30,False), ([editor]*30,False), ([(503,hdr,b'')]*30,False)]:
+            with patch.dict(g,{'editor_get':Mock(side_effect=responses),'public_view':lambda:public}), patch('time.sleep'):
+                try:assert app['health']('check',200,password='test-only') is None
+                except ValueError as exc:assert not ok and 'test-only' not in str(exc)
+                else:assert ok
+    with patch.dict(g,{'editor_get':Mock(return_value=(410,hdr,b''))}):
+        assert app['health']('a',410) is None
+    print('Workshop inventory, public/private editor authentication, project snapshots and release transitions passed (mocked Docker/nginx).')
 if __name__=='__main__':main()

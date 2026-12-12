@@ -52,17 +52,46 @@ def editor_get(endpoint, path='/', session=None):
         conn.close()
 
 
-def health(slot, expected, *, socket_path=None, password=None, for_preview=False):
-    """The signed session stays inside the trusted runner. A 401 alone is not success."""
+EDITOR_ENV = Path('/etc/curvelab-editor.env')
+
+
+def public_view():
+    # Match the editor's opt-in default. Never copy production credentials to a check.
+    with EDITOR_ENV.open() as config:
+        flags = [line.partition('=')[2].strip() for line in config if line.startswith('EDITOR_PUBLIC_VIEW=')]
+    if not flags:
+        return False
+    if len(flags) != 1 or flags[0] not in ('0','1'):
+        raise ValueError('Invalid EDITOR_PUBLIC_VIEW configuration')
+    return flags[0] == '1'
+
+
+def editor_page(headers, html, *, owner):
+    return (headers.get_content_type() == 'text/html' and b'id="canvas"' in html
+            and b'id="btnMenu"' in html and (b'<!-- editor-owner:start -->' in html) == owner)
+
+
+def health(slot, expected, *, socket_path=None, password=None, for_preview=False, public=None):
+    """Check anonymous visibility separately from authenticated editor readiness."""
     endpoint = None if slot == 'original' else (socket_path or ROUTES/slot/'http.sock')
+    if expected == 410:
+        anonymous = 410
+    elif expected == 200:
+        if public is None:
+            public = public_view()
+        anonymous = 200 if public else 401
+    else:
+        raise ValueError('Unexpected release state')
     failure = 'no response'
     for _ in range(30):
         try:
-            status, _, _ = editor_get(endpoint)
-            if expected == 410 and status == 410:
-                return
-            failure = f'anonymous HTTP {status}'
-            if expected == 200 and status == 401:
+            status, headers, html = editor_get(endpoint)
+            failure = f'anonymous HTTP {status}, expected {anonymous}'
+            if status == anonymous:
+                if status == 410:
+                    return
+                if status == 200 and not editor_page(headers, html, owner=False):
+                    raise ValueError('CurveLab: invalid public editor page')
                 break
         except (OSError, http.client.HTTPException):
             pass
@@ -73,7 +102,7 @@ def health(slot, expected, *, socket_path=None, password=None, for_preview=False
         if password is None:
             if slot == 'check':
                 raise ValueError('missing isolated credentials')
-            password = next(line.partition('=')[2] for line in Path('/etc/curvelab-editor.env').read_text().splitlines()
+            password = next(line.partition('=')[2] for line in EDITOR_ENV.read_text().splitlines()
                             if line.startswith('EDITOR_PASSWORD='))
         if not password:
             raise ValueError('missing editor credentials')
@@ -83,14 +112,13 @@ def health(slot, expected, *, socket_path=None, password=None, for_preview=False
             raise ValueError('login rejected')
         session = token.group(1)
         code, headers, html = editor_get(endpoint, session=session)
-        if (code != 200 or headers.get_content_type() != 'text/html' or
-                b'id="canvas"' not in html or b'id="btnMenu"' not in html):
+        if code != 200 or not editor_page(headers, html, owner=True):
             raise ValueError('invalid editor page')
         if for_preview:
             return session
     except Exception:
         # Never pass an HTTP exception, URL, response body or candidate logs to the caller.
-        raise ValueError('CurveLab anonymous HTTP 401; authenticated editor verification failed') from None
+        raise ValueError(f'CurveLab anonymous HTTP {anonymous}; authenticated editor verification failed') from None
 
 
 def copy_work(target):
@@ -107,7 +135,8 @@ def copy_work(target):
 
 
 def check_candidate():
-    # The check never reads the release env file, mounts live data, or uses a release slot.
+    # Mirror only the visibility flag; password, data and sockets are disposable.
+    public = public_view()
     label='cl-check-'+secrets.token_hex(8)
     site,relay=label+'-site',label+'-relay'
     with tempfile.TemporaryDirectory(prefix='.check-',dir=BASE) as root:
@@ -119,7 +148,7 @@ def check_candidate():
             copy_work(source)
             password = secrets.token_hex(24)
             credentials = root/'check.env'
-            credentials.write_text('EDITOR_PASSWORD='+password+'\nEDITOR_PUBLIC_VIEW=0\n')
+            credentials.write_text(f'EDITOR_PASSWORD={password}\nEDITOR_PUBLIC_VIEW={int(public)}\n')
             call([D,'run','-d','--pull=never','--name',site,'--network=none','--memory=640m','--cpus=1.5',*common,
                   '-v',str(source)+':/project:ro',
                   '--tmpfs=/project/data:uid=1000,gid=1000,mode=0700,size=16m',
@@ -129,8 +158,9 @@ def check_candidate():
             call([D,'run','-d','--pull=never','--name',relay,'--network=container:'+site,'--memory=128m','--cpus=0.5',*common,
                   '-v',str(path)+':/ingress','-v','/usr/local/lib/curvelab-http-relay.cjs:/relay.cjs:ro',
                   IMAGE,'timeout','-k','2s','90s','node','/relay.cjs'])
-            health('check',200,socket_path=path/'http.sock',password=password)
-            return {'candidate':'healthy','published':False,'probe':'private Unix socket','anonymous_status':401,'http_status':200,'editor_verified':True}
+            health('check',200,socket_path=path/'http.sock',password=password,public=public)
+            return {'candidate':'healthy','published':False,'probe':'private Unix socket',
+                    'anonymous_status':200 if public else 401,'http_status':200,'editor_verified':True}
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as error:
             raise ValueError('Candidate start failed; live route unchanged. Probe http://localhost/ (Unix socket; HTTP not reached); stderr: '+diagnostic(error.stderr or type(error).__name__)) from None
         finally:

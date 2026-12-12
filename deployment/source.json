@@ -1678,7 +1678,7 @@
     },
     "usr/local/lib/curvelab-release.py": {
       "mode": "0644",
-      "sha256": "9a76ebe4785c2c2888912d47eaf405d8a996185d36df17b59ad77926b204d507",
+      "sha256": "ad70429549d3862828324e2c5d7433b391885bed5a13d3139cf63558e9614121",
       "source": "adapted"
     },
     "usr/local/lib/curvelab-runner.py": {
