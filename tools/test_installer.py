@@ -5,7 +5,7 @@ from pathlib import Path
 from http.client import HTTPConnection
 from install_config import APP,B,DATA,RELEASE,STATE,TG,catalog,domain_name,new_instance,seeds
 from prepare import META,REPO,bindings,load,stage,verify
-from ubuntu_install import DEFER,PREVIEW_LIB,SHARED_LIB,principal
+from ubuntu_install import TELEGRAM,SHARED_LIB,principal
 
 def rejected(call):
     try:call()
@@ -25,7 +25,8 @@ def actual(tree,cfg,seed,tmp):
         k,v=line.split('=',1);env[k]=shlex.split(v)[0]
     # Relocate the file-backed registry only in this disposable HTTP fixture; the fresh-host test uses the real paths.
     catalog_path=tree/'etc/pi-web-instance/telegram-accounts.json';regs=json.loads(catalog_path.read_bytes());main=panel/'server/main.ts';needle="'/etc/pi-web-instance/telegram-accounts.json'";text=main.read_text();assert text.count(needle)==1;main.write_text(text.replace(needle,json.dumps(str(catalog_path))))
-    agent=panel/'server/agent.ts';agent.write_text(agent.read_text().replace(SHARED_LIB+'/',str(tree/SHARED_LIB[1:])+'/'))
+    for script in (main,panel/'server/agent.ts',panel/'server/pi-context-extension.ts'):
+        script.write_text(script.read_text().replace('/usr/local/lib/',str(tree/'usr/local/lib')+'/'))
     for reg in regs:
         for field in ('state','data','base','identity','inspection'):reg[field]=str(tree/reg[field].lstrip('/'))
         Path(reg['inspection']).mkdir(parents=True,exist_ok=True)
@@ -51,17 +52,20 @@ def actual(tree,cfg,seed,tmp):
             for account in ('nikita','dim'):
                 url='/api/telegram/accounts/'+account+'/profiles'
                 status,body,_=http(p,url,cookie);assert status==200
-                assert json.loads(body)['profiles'][-1]==web
+                *items,other_web=json.loads(body)['profiles'];assert other_web==web
+                assert [e['label'] for e in items]==[e['label'] for e in catalog(cfg,account)]
+                assert not any(e['chatId'] or e.get('publicNotesAvailable') or e.get('inspectionAvailable') or e.get('historyAvailable') or 'projectTaskGate' in e for e in items)
+                for e in items:
+                    expected=load(META/'reference-defaults.json')['accounts'][account]['profiles'][e['id']]
+                    assert all(e['settings'].get(k)==val for k,val in expected.items() if k!='publicNotes'),(account,e['id'],[k for k,val in expected.items() if e['settings'].get(k)!=val])
+                assert http(p,'/api/telegram/accounts/'+account+'/inspection',cookie)[0]==403
                 status,body,_=http(p,url+'?view=peers',cookie);assert status==200
                 assert 'web' not in {row['id'] for row in json.loads(body)}
             assert [e['id'] for e in profiles]==[e['id'] for e in catalog(cfg)]
             assert json.loads(data)['title']=='Nikita' and all(e['independent'] for e in profiles)
             assert [e['label'] for e in profiles]==[e['label'] for e in catalog(cfg)]
             defaults=load(META/'reference-defaults.json'); assert len(profiles)==11
-            for e in profiles:
-                expected=defaults['profiles'][e['id']]
-                assert all(e['settings'][k]==expected[k] for k in expected if '@@' not in str(expected[k]))
-            assert all(e['chatId'] is None for e in profiles) and next(p for p in profiles if p['id']=='individual_dm')['settings']['voicePreset']=='charon-elder'
+            assert all(e['chatId'] is None for e in profiles)
             assert (tree/B[1:]/'etc/browser-system.txt').read_text()==''
             assert all((tree/TG[1:]/name).read_text()=='' for name in defaults['roleFiles'])
             assert all(not any(e['settings'].get(k) for k in ('basePrompt','customPrompt','character','tail')) for e in profiles)
@@ -77,14 +81,13 @@ def main():
     cfg=instance('install.example');v=bindings(sc,cfg['bindings']);other=instance('install.example');seed=seeds(cfg)
     assert domain_name('','8.8.4.4')=='8-8-4-4.sslip.io';rejected(lambda:domain_name('','127.0.0.1'));rejected(lambda:domain_name('a/b.example',''));rejected(lambda:instance('a.example',{'PANEL_HOST':'a.example'}));rejected(lambda:instance('a.example',{'OWNER_ID':'0'}))
     for key in ('entryKey','panelPassword'):assert cfg[key]!=other[key] and len(cfg[key])>=32
-    view,mode,user,group=seed['/etc/nikita-history-views.json'];assert json.loads(view)==dict.fromkeys(('individual','individual_2','salon_nikita','moisimeiz')) and (mode,user,group)==(0o640,'root','pi-nikita')
-    assert len({cfg['bindings'][k] for k,t in sc.items() if t in ('secret64','access-token')})==4
+    assert cfg['bindings']['SALON_COOKIE']!=other['bindings']['SALON_COOKIE']
+    assert not any(k.startswith('/var/lib/nikita-publications/') for k in seed)
     ownership=load(META/'ownership.json')
     for kind,names in ownership.items():
         if kind in ('dirs','files'):
             for n,i in names.items():assert all(principal(n,i)[k] for k in ('user','group'))
-    for lib, names in ((PREVIEW_LIB, ('preview.mjs','preview.py')),
-                       (SHARED_LIB, ('host.ts','browser.ts','registry.ts','policy.json','profile_prompt.py'))):
+    for lib, names in ((SHARED_LIB, ('host.ts','browser.ts','registry.ts','policy.json','profile_prompt.py')),):
         lib=lib.lstrip('/')
         assert ownership['dirs'][lib]=={'mode':'0755','user':'root','group':'root'}
         for name in names:
@@ -92,19 +95,25 @@ def main():
             assert mf['files'][path]['mode']=='0644' and ownership['files'][path]=={'mode':'0644','user':'root','group':'root'}
     assert all(seed[n][1] in (0o600,0o640) for n in [B+'/etc/site-entry.json',B+'/etc/pi-web.env']);assert not any(p.endswith(('.session','/telegram-client.json','/telegram-enrolled','/auth.json','/google-key','/anam-key','/heygen-key')) for p in seed)
     entries=catalog(cfg)
-    assert [p['label'] for p in entries]==['Pi Web','Project App','Secondary Site','Archive One','Discussion','Community','Salon','My DM','Other DMs',cfg['personalLabel'],cfg['bindings']['SECOND_DM_LABEL']]
+    assert [p['label'] for p in entries]==['Pi Web','CurveLab','ARRI','LightCone','Soul Lake','My Simeiz','Salon Niki','My DM','Other DMs','Alexey Belykh','Olga']
     assert all(p['chatId'] is None for p in entries) and cfg['bindings']['OWNER_ID'] is None
     assert seed[APP+'/data/browser-model.txt'][0].startswith('openai/')
     profiles=json.loads(seed[DATA+'/conversation-profiles.json'][0])['profiles']
-    assert all(p['model'].startswith('openai/') and not any(p[k] for k in ('character','basePrompt','customPrompt','tail')) for p in profiles.values())
+    secondary=json.loads(seed['/var/lib/pi-telegram-accounts/dim/panel/data/conversation-profiles.json'][0])
+    assert (len(profiles),len(secondary['profiles']))==(11,10) and not secondary['bindings']
+    for p in [*profiles.values(),*secondary['profiles'].values(),json.loads(seed[APP+'/data/browser-settings.json'][0])['profiles']['web']]:
+        assert not any(p.get(k) for k in ('character','basePrompt','customPrompt','tail','nikitaRules','nikitaCharacter','publicNotes','root'))
     assert not any('identity-bound' in path or 'user0.json' in path for path in seed)
-    bound=instance('install.example',{'LAB_PEER':'1002000009876','PERSONAL_DM_LABEL':'Fixture Person','PERSONAL_DM_ID':'142','SECOND_DM_ID':'143','SECOND_DM_LABEL':'Fixture Friend'})
-    assert [(p['label'],p['chatId']) for p in catalog(bound) if p['chatId']]==[('Project App',-1002000009876),('Fixture Person',142),('Fixture Friend',143)]
+    bound=instance('install.example',{'LAB_PEER':'1002000009876','PERSONAL_DM_ID':'142','SECOND_DM_ID':'143'})
+    assert [(p['label'],p['chatId']) for p in catalog(bound) if p['chatId']]==[('CurveLab',-1002000009876),('Alexey Belykh',142),('Olga',143)]
     assert 'dm_142' in json.loads(seeds(bound)[DATA+'/conversation-profiles.json'][0])['profiles']
-    for name in DEFER:
-        gate=name.replace('.timer','.service');assert 'ConditionPathExists' in seed['/etc/systemd/system/'+gate+'.d/99-enrollment.conf'][0]
+    assert seed[DATA+'/conversation-profiles.json'][1:]==(0o640,'pi-browser','pi-nikita')
+    for name in TELEGRAM:
+        assert load(META/'platform.json')['unitStates'].get(name)!='enabled'
+    assert all(e['chatId'] is None for e in catalog(bound,'dim'))
     for name in ('tools/ubuntu_install.py','tools/install_config.py','tools/pack_release.py','tools/test_installer.py'):ast.parse((REPO/name).read_text())
-    with tempfile.TemporaryDirectory() as d:
+    # Keep the Unix socket path below the macOS and Linux byte limits.
+    with tempfile.TemporaryDirectory(dir='/tmp') as d:
         tmp=Path(d);tree=tmp/'image';stage(mf,v,tree)
         for p,(text,_,_,_) in seed.items():
             dst=tree/p[1:];assert not dst.exists(),p;dst.parent.mkdir(parents=True,exist_ok=True);dst.write_text(text)

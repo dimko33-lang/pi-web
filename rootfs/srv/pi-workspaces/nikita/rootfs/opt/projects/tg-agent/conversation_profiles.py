@@ -83,21 +83,87 @@ def profile_for_private(user_id, owner_id, panel=PANEL):
         return read_profile(key, panel) if key is not None else None
     if user_id == owner_id:
         return read_profile('owner_dm', panel)
-    return read_profile(f'dm_{user_id}', panel) or read_profile('guest_dm', panel)
+    personal = f'dm_{user_id}'
+    profile = read_profile(personal, panel)
+    if profile is not None:
+        return profile
+    guest = read_profile('guest_dm', panel)
+    return {**guest, **inherited_text((personal,), panel)} if guest is not None else None
 
 
-def read_profile(profile_id, panel=PANEL):
+SELF_TEXT_FIELDS = {'nikitaCharacter': 8000, 'nikitaRules': 20000}
+
+
+def self_text(profile):
+    fields = {k: profile[k] for k in SELF_TEXT_FIELDS if k in profile}
+    for key, text in fields.items():
+        if not isinstance(text, str) or len(text.encode('utf-16-le')) // 2 > SELF_TEXT_FIELDS[key]:
+            raise ValueError('Invalid Nikita instruction text')
+    if 'nikitaOn' in profile:
+        if type(profile['nikitaOn']) is not bool:
+            raise ValueError('Invalid Nikita instruction switch')
+        fields['nikitaOn'] = profile['nikitaOn']
+    return fields
+
+
+def inherited_text(ids, panel=PANEL):
+    merged = {}
+    for key in ids:
+        record = read_record(key, panel)
+        if isinstance(record, dict) and record.get('inheritDefaults') is True:
+            if set(record) - {'inheritDefaults','publicNotes','nikitaOn',*SELF_TEXT_FIELDS}:
+                raise ValueError('Invalid inherited profile instructions')
+            merged.update(self_text(record))
+    return merged
+
+
+def inherited_instructions(peer, owner_id, panel=PANEL):
+    if peer < 0:
+        key = CHAT_PROFILES.get(peer)
+    elif PRIVATE_PROFILES is not None:
+        key = PRIVATE_PROFILES.get(peer)
+    elif peer == owner_id:
+        key = 'owner_dm'
+    else:
+        return inherited_text(('guest_dm', f'dm_{peer}'), panel)
+    return inherited_text((key,),panel) if key else {}
+
+
+def read_record(profile_id, panel=PANEL):
     try:
         saved = json.loads((panel / 'data/conversation-profiles.json').read_text())
     except FileNotFoundError:
         return None
     if saved.get('version') != 1 or not isinstance(saved.get('profiles'), dict):
         raise ValueError('Invalid conversation profiles')
-    profile = saved['profiles'].get(profile_id)
-    if profile is None:
+    return saved['profiles'].get(profile_id)
+
+
+def public_notes_allowed(peer, panel=PANEL):
+    """Only an explicit flag on this exact Telegram profile. It never inherits from the guest default."""
+    if type(peer) is not int or not peer:
+        return False
+    if peer < 0:
+        key = CHAT_PROFILES.get(peer)
+    elif PRIVATE_PROFILES is not None:
+        key = PRIVATE_PROFILES.get(peer)
+    else:
+        from approval_state import OWNER_ID
+        key = 'owner_dm' if peer == OWNER_ID else f'dm_{peer}'
+    if not key:
+        return False
+    try: record = read_record(key,panel)
+    except (OSError,ValueError,TypeError,AttributeError): return False
+    return isinstance(record,dict) and record.get('publicNotes') is True
+
+
+def read_profile(profile_id, panel=PANEL):
+    profile = read_record(profile_id, panel)
+    if profile is None or isinstance(profile, dict) and profile.get('inheritDefaults') is True:
         return None
     if not isinstance(profile, dict) or profile.get('replyMode') not in REPLY_MODES:
         raise ValueError('Invalid conversation profile')
+    self_text(profile)
     # Older profiles always applied nonempty Custom; do not rewrite stored settings.
     for key in ('customOn', 'baseOn', 'toolsOn'):
         if type(profile.get(key, True)) is not bool:

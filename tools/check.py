@@ -16,7 +16,7 @@ from prepare import verify, bindings, stage, REPO
 def fixture(schema):
     vals={}
     for i,(k,t) in enumerate(sorted(schema.items()),1):
-        if t in ('derived','venv-instance'):continue
+        if t in ('derived','venv-instance','host-regex'):continue
         if t=='integer':v=str(1002000000000+i)
         elif t=='host':v=k.lower().replace('_','-')+'.invalid'
         elif t.startswith('hex'):v='0'*int(t[3:])
@@ -30,7 +30,7 @@ def fixture(schema):
 
 def check(d,schema,manifest):
     raw=fixture(schema);v=bindings(schema,raw)
-    for key,value in [('OWNER_ID','0'),('PANEL_HOST','host.invalid; include bad'),('OWNER_LABEL',"User' + code"),('MAIN_PIN_TITLE',"Title' + code"),('INSTANCE','override'),('READER_COOKIE',v['SALON_COOKIE'])]:
+    for key,value in [('OWNER_ID','0'),('PANEL_HOST','host.invalid; include bad'),('OWNER_LABEL',"User' + code"),('MAIN_PIN_TITLE',"Title' + code"),('INSTANCE','override'),('PANEL_PATTERN','.*'),('SALON_COOKIE','short')]:
         try:bindings(schema,{**raw,key:value})
         except ValueError:pass
         else:raise AssertionError('Rejected input accepted: '+key)
@@ -45,13 +45,14 @@ def check(d,schema,manifest):
         assert (d/n).is_symlink() and (d/n).resolve().is_relative_to(d)
     assert (d/'opt/tg-agent').resolve()==tg and (d/'opt/tg-agent/agent_server.py').is_file()
     units=d/'etc/systemd/system'; ng=d/'etc/nginx';entry=(ng/'snippets/nikita-home-save.conf').read_text();assert 'auth_request' in entry and '/run/nikita-home-save.sock:/export' in entry
-    assert 'agent_server.py' in (units/'tg-agent.service').read_text() and 'User=pi-browser' in (units/'pi-nikita.service.d/95-browser-admin.conf').read_text()
-    for unit in ('nikita-home-save.socket','nikita-reader-door.socket','nikita-salon-history.timer','nikita-salon-piwep.timer','curvelab-runner.socket','curvelab-deps.socket','nikita-web.service','nikita-science.service','nikita-image.service'):
+    services=d/'usr/local/lib/systemd/system'
+    assert 'agent_server.py' in (services/'tg-agent.service').read_text() and 'User=pi-browser' in (units/'pi-nikita.service.d/95-browser-admin.conf').read_text()
+    for unit in ('nikita-home-save.socket','nikita-reader-door.socket','nikita-history-view.socket','nikita-notes.socket','nikita-dots-pilot.service','nikita-dots-worker.socket','curvelab-runner.socket','curvelab-deps.socket','nikita-web.service','nikita-science.service','nikita-image.service'):
         assert (units/unit).is_file(),unit
     # Resolve first-party service entrypoints (including effective drop-ins); distro
     # executables and installed venv interpreters are separately inventoried dependencies.
     import shlex
-    for unit in units.glob('*.service'):
+    for unit in [*units.glob('*.service'),*services.glob('*.service')]:
         wd='/';cmds={}
         for f in (unit,*sorted((units/(unit.name+'.d')).glob('*.conf'))):
             for line in f.read_text().splitlines():
@@ -66,16 +67,14 @@ def check(d,schema,manifest):
                 for word in argv:
                     if word.endswith(('.py','.ts','.mjs','.cjs')):
                         name=(d/word.lstrip('/')) if word.startswith('/') else (d/wd.lstrip('/')/word)
-                        if unit.name=='curvelab-editor.service' and word=='server/main.ts':
-                            assert 'ConditionPathExists=/opt/curvelab-editor/server/main.ts' in unit.read_text()
-                        else:assert name.is_file(),(unit.name,word)
+                        assert name.is_file(),(unit.name,word)
     for broker in ('gacrux','circle','heygen'):
         assert (units/('pi-web-'+broker+'-'+v['INSTANCE']+'.socket')).is_file()
-    for reader in ('debri','lightcone'):assert (d/'opt/nikita-reader-ui'/(reader+'.css')).is_file()
-    for shell in ('index.html','app.js','lc-index.html','lc-app.js'):assert (d/'var/lib/nikita-live-archive'/shell).is_file()
+    for shell in ('index.html','app.js','style.css'):assert (d/'var/www/nikita-site'/shell).is_file()
+    assert len(json.loads((d/'var/lib/nikita-publications/index.json').read_bytes()))==24
     policy_path=Path('/usr/local/lib/pi-tools/policy.json')
     policy=json.loads((d/policy_path.relative_to('/')).read_bytes())
-    assert {'web_search','lightcone_archive','debri_archive','science','edit_image','send_article'}<=set(policy['telegram_common'])
+    assert {'web_search','science','edit_image','send_article','telegram_search'}<=set(policy['telegram_common'])
     assert policy['public_browser']==['browser'] and policy['turn_artifact']==['deliver_file']
     import runpy,sys
     from unittest.mock import patch
@@ -100,18 +99,18 @@ def check(d,schema,manifest):
     for preset in ('gacrux','gacrux-poem','charon-elder'):
         seen=[]
         def provider(request,**kw):
-            seen.append(json.loads(request.data));return io.BytesIO(json.dumps({'candidates':[{'content':{'parts':[{'inlineData':{'mimeType':'audio/L16;rate=24000','data':'AAA='}}]}}]}).encode())
+            seen.append(json.loads(request.data));return io.BytesIO(json.dumps({'steps':[{'type':'model_output','content':[{'type':'audio','mime_type':'audio/L16;rate=24000','data':'AAA='}]}]}).encode())
         audio=worker['render']('Только строка.', 'fixture',provider,preset=preset)
         with wave.open(io.BytesIO(audio)) as wav:assert wav.getframerate()==24000
-        assert seen[0]['generationConfig']['speechConfig']['voiceConfig']['prebuiltVoiceConfig']['voiceName']==('Charon' if preset=='charon-elder' else 'Gacrux')
-        assert seen[0]['contents'][0]['parts'][0]['text'].endswith('Только строка.')
+        assert seen[0]['generation_config']['speech_config'][0]['voice']==('Charon' if preset=='charon-elder' else 'Gacrux')
+        assert seen[0]['input'][0]['content'][0]['text'].endswith('Только строка.')
     assert 'gacrux-poem' in (tg/'spoken_reply.py').read_text() and 'gacrux-poem' in (d/'etc/pi-web-speech'/v['INSTANCE']/'worker.py').read_text()
-    assert '/go/debri' in (ng/'sites-available/panel-instance-site-acme').read_text()
+    assert '/_site/workspace-title.js' in (ng/'sites-available/panel-dimko33-acme').read_text()
     for f in d.rglob('*'):
         if f.is_file() and not f.is_symlink():assert not re.search(rb'@@[A-Z][A-Z_0-9]*@@',f.read_bytes()),f
-    card=(d/'var/www/pi-web-card/home.html').read_text();csp=(ng/'sites-available/instance-site-reader').read_text()
+    card=(d/'var/www/pi-web-card/home.html').read_text();csp=(ng/'sites-available/dimko33-reader').read_text()
     # The card is intentionally unchanged when the installer moves to a new pin.
-    assert '/releases/tag/v0.16.2-rc.5">v0.16.2-rc.5 · Release notes</a>' in card
+    assert '/releases/tag/v0.16.2-rc.6">v0.16.2-rc.6 · Release notes</a>' in card
     assert re.findall(r'<button\b[^>]*\baria-pressed="true"[^>]*>([^<]+)</button>',card)==['curl']
     assert f'<code id="cmd">curl -fsSL https://{v["SITE_HOST"]}/install | bash</code>' in card
     panel_entry=(ng/'snippets/pi-nikita-site-entry.conf').read_text()

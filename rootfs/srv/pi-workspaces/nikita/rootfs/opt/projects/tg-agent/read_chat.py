@@ -8,7 +8,7 @@ from telethon.sessions import StringSession
 
 from config import API_ID, API_HASH
 
-# демон держит account.session, поэтому читаем через сессию-клон (строкой, без sqlite)
+# демон держит dim.session, поэтому читаем через сессию-клон (строкой, без sqlite)
 SESSION = "/opt/tg-agent/send.string"
 
 CHAT_ID = -@@DEBRI_PEER@@

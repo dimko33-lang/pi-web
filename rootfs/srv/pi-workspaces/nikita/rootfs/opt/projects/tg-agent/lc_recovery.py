@@ -8,7 +8,7 @@ class ReplyQueue:
     def __init__(self, state, latest):
         self.state, self.db = state, state.db
         with self.db:
-            self.db.execute('CREATE TABLE IF NOT EXISTS lc_pending(id INTEGER PRIMARY KEY, sender INTEGER NOT NULL, expires REAL NOT NULL, due REAL NOT NULL, history_id INTEGER)')
+            self.db.execute('CREATE TABLE IF NOT EXISTS lc_pending(id INTEGER PRIMARY KEY, sender INTEGER NOT NULL, expires REAL NOT NULL, due REAL NOT NULL)')
         # First installation starts at the tip, not one hour into old conversations.
         self.cursor = state.get('lc_poll_cursor_v1')
         if self.cursor is None:
@@ -28,7 +28,7 @@ class ReplyQueue:
         with self.db:
             if not self.db.execute('INSERT OR IGNORE INTO incoming VALUES (?)',(mid,)).rowcount:
                 return False
-            self.db.execute('INSERT INTO lc_pending VALUES(?,?,?,?,NULL)',(mid,sender,expires,time.time()+BACKOFF))
+            self.db.execute('INSERT INTO lc_pending(id,sender,expires,due) VALUES(?,?,?,?)',(mid,sender,expires,time.time()+BACKOFF))
         return True
 
     def forget(self, mid):
@@ -45,14 +45,8 @@ class ReplyQueue:
         # Consume BEFORE second model call: never a third attempt, even on another crash.
         now=time.time()
         with self.db:
-            row=self.db.execute('SELECT history_id FROM lc_pending WHERE id=? AND sender=? AND due<=? AND expires>?',(mid,sender,now,now)).fetchone()
-            if row is not None:
-                self.db.execute('DELETE FROM lc_pending WHERE id=?',(mid,))
-        return row
-
-    def remember_row(self, mid, history_id):
-        with self.db:
-            self.db.execute('UPDATE lc_pending SET history_id=? WHERE id=?',(history_id,mid))
+            return self.db.execute('DELETE FROM lc_pending WHERE id=? AND sender=? AND due<=? AND expires>?',
+                                   (mid,sender,now,now)).rowcount == 1
 
     async def unanswered(self, client, chat, mid):
         # Manual/account replies count too. If the inspection is incomplete, abstain.

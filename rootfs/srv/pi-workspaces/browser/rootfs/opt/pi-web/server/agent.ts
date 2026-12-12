@@ -8,10 +8,12 @@ import { randomUUID } from 'node:crypto';
 import { chatImages } from './chat-images.ts';
 import { projectPiEvents } from './pi-turn-events.ts';
 import { StringDecoder } from 'node:string_decoder';
+import type { Duplex } from 'node:stream';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MODELS, verifyTerminalModel } from './models.ts';
+import { MODELS, verifyTerminalModel, PAID_ASTRA } from './models.ts';
+import { nativeVideoDiagnostics, nativeVideoHint } from '/usr/local/lib/pi-telegram/native-video.ts';
 import { piContextStatus, type PiContextConfig } from './pi-context.ts';
 import { chatThinking } from './chat-thinking.ts';
 
@@ -141,8 +143,10 @@ async function runPi(prompt, onProgress, onStage, opts = {}, onTools) {
   const composed = composeProfile(profile);
   const memory = profile.memory !== false;
   const withTools = profile.toolsOn !== false;
+  const editProfile = withTools ? opts.profileSettings : undefined;
   const diary = withTools && opts.notes === true && opts.root !== true && fs.statSync('/run/nikita-notes.sock', { throwIfNoEntry: false })?.isSocket();
-  const tools = withTools ? toolsForGrants('local_workspace', 'public_browser', 'turn_artifact', ...(diary ? ['nikita_diary'] : [])) : [];
+  const tools = withTools ? toolsForGrants('local_workspace','public_browser','turn_artifact',
+    ...(diary ? ['nikita_diary'] : []), ...(editProfile ? ['room_profile_admin'] : [])) : [];
   const notes = tools.includes('nikita_notes');
   return new Promise((resolve, reject) => {
     const args = [
@@ -193,7 +197,10 @@ async function runPi(prompt, onProgress, onStage, opts = {}, onTools) {
       env: {
         ...process.env,
         NO_COLOR: '1',
+        PI_TURN_NATIVE_AUDIO: selectedModel === PAID_ASTRA && opts.nativeAudio ? JSON.stringify(opts.nativeAudio) : '',
+        PI_TURN_NATIVE_VIDEO: selectedModel === PAID_ASTRA && opts.nativeVideo ? JSON.stringify(opts.nativeVideo) : '',
         PI_WEB_CONTEXT_FD: '3',
+        PI_WEB_PROFILE_SELF_EDIT: editProfile ? '1' : '0',
         PI_WEB_PROFILE_PROMPT: profile.piOn ? '' : systemFile,
         PI_WEB_MEMORY_LIMIT: memory ? String(profile.memoryLimit) : '',
         PI_WEB_EXECUTION_ROOT: opts.root === true ? '1' : '0',
@@ -212,20 +219,33 @@ async function runPi(prompt, onProgress, onStage, opts = {}, onTools) {
     child.once('close', removePrompt);
     child.once('error', removePrompt);
     let telemetry = '';
-    child.stdio[3]?.on('data', chunk => {
-      telemetry += chunk.toString();
+    const decoder = new StringDecoder('utf8');
+    const channel = child.stdio[3] as Duplex | undefined;
+    channel?.on('error', () => { /* An ended turn cannot use this private channel. */ });
+    channel?.on('data', chunk => {
+      telemetry += decoder.write(chunk);
       const lines = telemetry.split('\n');
       telemetry = lines.pop() || '';
-      if (telemetry.length > 8192) telemetry = '';
+      if (telemetry.length > 96 * 1024) { channel.destroy(); return; }
       for (const line of lines) {
-        try { contextRun.receive(JSON.parse(line)); } catch { /* Ignore broken telemetry. */ }
+        if (Buffer.byteLength(line) > 96 * 1024) continue;
+        try {
+          const event = JSON.parse(line);
+          if (event?.type !== 'profile_settings') { contextRun.receive(event); continue; }
+          if (!editProfile || !Number.isSafeInteger(event.id)) continue;
+          const reply = (result: unknown) => {
+            if (channel.writable) channel.write(JSON.stringify({id:event.id,result})+'\n');
+          };
+          void Promise.resolve().then(() => editProfile(event.request)).then(reply,
+            error => reply({error:String(error?.message || 'Profile request failed').slice(0,200)}));
+        } catch { /* Ignore broken private protocol messages. */ }
       }
     });
     child.once('close', contextRun.end);
     child.once('error', contextRun.end);
 
     let out = '';
-    let errOut = '';
+    let errOut = '', mediaProviderError = '';
     const { sections, accept } = projectPiEvents(chatImages, onProgress, onStage, onTools);
     const stdout = new StringDecoder('utf8');
     trackChild(child);
@@ -235,7 +255,12 @@ async function runPi(prompt, onProgress, onStage, opts = {}, onTools) {
       out = lines.pop() || '';
       for (const line of lines) {
         if (!line.trim()) continue;
-        try { accept(JSON.parse(line)); } catch { /* ignore partial json */ }
+        try {
+          const event = JSON.parse(line);
+          if ((opts.nativeAudio || opts.nativeVideo) && event.type === 'message_end' && typeof event.message?.errorMessage === 'string')
+            mediaProviderError = event.message.errorMessage;
+          accept(event);
+        } catch { /* ignore partial json */ }
       }
     });
 
@@ -247,6 +272,16 @@ async function runPi(prompt, onProgress, onStage, opts = {}, onTools) {
     const humanError = (raw) => {
       const s = String(raw || '');
       const model = selectedModel;
+      if (model === PAID_ASTRA && opts.nativeAudio) {
+        const detail = mediaProviderError + '\n' + s;
+        if (/^Native audio rejected: inline$/m.test(s))
+          return 'Audio not sent: OpenAI limits inline audio to 50 MiB including Base64. The recording was not shortened.';
+        if (/^Native audio rejected: duration$/m.test(s) || /\baudio_too_long\b|audio[^\n]*(?:exceeds|longer than)[^\n]*20\s*minutes/i.test(detail))
+          return 'OpenAI accepts recordings of at most 20 minutes. The recording was not shortened.';
+        if (/\baudio_too_large\b|64\s*Mi?B[^\n]*decoded audio|decoded audio[^\n]*64\s*Mi?B/i.test(detail))
+          return 'OpenAI rejected the audio: the limit is 64 MiB after decoding per request. The recording was not shortened.';
+        if (/\b413\b/.test(detail)) return 'OpenAI rejected the request size (HTTP 413). The recording was not shortened.';
+      }
       // OpenRouter: 402 insufficient credits
       if (/"code"\s*:\s*402/.test(s) || /requires more credits|insufficient credits|can only afford/i.test(s)) {
         const m = s.match(/can only afford (\d+)/i);
@@ -283,10 +318,21 @@ async function runPi(prompt, onProgress, onStage, opts = {}, onTools) {
     };
 
     child.on('close', (code) => {
+      if (selectedModel === PAID_ASTRA && opts.nativeVideo) {
+        for (const entry of nativeVideoDiagnostics(errOut)) {
+          const detail = 'Native video provider transport=web ' + JSON.stringify(entry);
+          if (entry.result === 'failed') console.warn(detail);
+          else console.info(detail);
+        }
+      }
       if (cancelled) { resolve('⏹ Stopped.'); return; }
       /* Join every answer section; reasoning may interrupt and then resume text. */
       const filled = sections.map((x) => String(x || '').trim()).filter(Boolean);
       const answer = filled.join('\n\n');
+      if (selectedModel === PAID_ASTRA && opts.nativeVideo) {
+        const hint = nativeVideoHint(errOut, mediaProviderError, !answer && Boolean(code || mediaProviderError));
+        if (hint) { resolve('⚠ ' + hint); return; }
+      }
 
       /* Persist recognized provider failures as visible replies instead of empty turns. */
       if (!answer) {
@@ -317,7 +363,7 @@ export async function askAgent(prompt, onProgress, onStage?, opts = {}) {
       return `(model unavailable) received: ${prompt}`;
     }
     const root = opts.profile.toolsOn !== false && rootEnabled(opts.root);
-    const answer = await runPi(prompt, onProgress, onStage, { profile: opts.profile, root, vision: opts.vision, notes: opts.notes, onMetadata: opts.onMetadata }, opts.onTools);
+    const answer = await runPi(prompt, onProgress, onStage, { profile: opts.profile, root, vision: opts.vision, notes: opts.notes, onMetadata: opts.onMetadata, profileSettings: opts.profileSettings, nativeAudio: opts.nativeAudio, nativeVideo: opts.nativeVideo }, opts.onTools);
     if (cancelled) return '⏹ Stopped.';
     return answer;
   } finally {

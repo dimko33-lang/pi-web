@@ -211,27 +211,3 @@ async def collect_pi(proc, prompt, *, idle=None, on_event=None):
         for task in (writer, errors):
             if not task.done(): task.cancel()
         await asyncio.gather(writer, errors, return_exceptions=True)
-
-
-def runner_client(ticket):
-    """Lend the existing Pi pipes to the existing socket runner without relaying model data."""
-    import array
-    import socket
-    import sys
-
-    with socket.socket(socket.AF_UNIX) as conn:
-        conn.connect('/run/curvelab-runner.sock')
-        header = json.dumps({'pi_turn': ticket}).encode() + b'\n'
-        count = conn.sendmsg([header], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', (0, 1, 2)))])
-        conn.sendall(header[count:])
-        result = json.loads(conn.makefile('rb').readline(512))
-    if not isinstance(result, dict) or type(result.get('exit')) is not int:
-        print('Isolated Pi launch unavailable', file=sys.stderr)
-        return 1
-    return result['exit'] if 0 <= result['exit'] <= 255 else 1
-
-
-if __name__ == '__main__':
-    import sys
-
-    raise SystemExit(runner_client(sys.argv[1]))

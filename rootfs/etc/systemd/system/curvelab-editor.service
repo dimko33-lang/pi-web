@@ -1,7 +1,6 @@
 [Unit]
 Description=Standalone CurveLab editor
 After=network.target
-ConditionPathExists=/opt/curvelab-editor/server/main.ts
 [Service]
 User=curvelab-editor
 Group=curvelab-editor
@@ -14,6 +13,6 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-ReadWritePaths=/opt/curvelab-editor/data /opt/curvelab-editor/.snapshots /opt/curvelab-editor/project
+ReadWritePaths=/opt/curvelab-editor/data /opt/curvelab-editor/project
 [Install]
 WantedBy=multi-user.target

@@ -13,10 +13,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'pi-nikita-notes'))
-from publisher import GitNotes, MAX_BODY, MAX_MEDIA, NAME, NotesError, need, target, target_id, valid_path
+sys.path.insert(0,'/usr/local/lib/pi-nikita-notes')
+from publisher import BRANCH, GitNotes, MAX_BODY, MAX_MEDIA, NAME, NotesError, PREFIX, need, valid_path
 
 MAX_REQUEST = 25 * 1024 * 1024
+SSH_REMOTE = 'git@github.com:dimko33-lang/pi-web.git'
 LOCAL_SOCKET = '/var/lib/nikita-notes/publisher.sock'
 
 
@@ -40,13 +41,13 @@ def publication(git, request):
     need(type(request) is dict and set(request)=={'slug','files'}, 'Invalid publication envelope.')
     slug, files = request['slug'], request['files']
     need(type(slug) is str and re.fullmatch(NAME,slug), 'Invalid entry slug.')
-    entry = git.prefix if slug=='index' else f'{git.prefix}{slug}/'
+    entry = PREFIX if slug=='index' else f'{PREFIX}{slug}/'
     page = entry+'README.md'
     need(type(files) is dict and 1<=len(files)<=7 and page in files, 'Invalid entry files.')
     need(slug!='index' or set(files)=={page}, 'Index cannot include entry files.')
     decoded = {}
     for path, data in files.items():
-        need(valid_path(path,git.prefix) and path.startswith(entry) and type(data) is str, 'Unexpected publication path.')
+        need(valid_path(path) and path.startswith(entry) and type(data) is str, 'Unexpected publication path.')
         limit = MAX_BODY if path==page else MAX_MEDIA
         need(len(data)<=4*((limit+2)//3), 'Publication file is too large.')
         body = base64.b64decode(data,validate=True)
@@ -62,20 +63,18 @@ def publication(git, request):
     digest, changed = git.publish(slug,decoded)
     return {'commit':digest,'changed':changed}
 
-def serve(git, listener, *, binding):
+def serve(git, listener, *, local=False):
     while True:
         conn, _ = listener.accept()
         with conn:
-            if struct.unpack('3i',conn.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))[1] != 0:
+            if local and struct.unpack('3i',conn.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))[1] != 0:
                 continue
             conn.settimeout(120)
             try:
                 with conn.makefile('rb') as stream:
                     raw = stream.readline(MAX_REQUEST+1)
                 need(raw.endswith(b'\n') and len(raw)<=MAX_REQUEST, 'Invalid publication request size.')
-                request = json.loads(raw)
-                need(type(request) is dict and request.pop('target',None)==binding, 'Diary target changed. Restart the publisher.')
-                result = publication(git,request)
+                result = publication(git,json.loads(raw))
             except (NotesError, ValueError, OSError, subprocess.SubprocessError):
                 result = {'error':'Publication was not verified. Check the branch; no automatic retry.'}
             try:
@@ -91,7 +90,6 @@ def main():
     mode.add_argument('--systemd',action='store_true',help='Accept only on the inherited production Unix socket')
     parser.add_argument('--ssh-key',type=Path,required=True,help='Repository-only deploy key on this trusted host')
     parser.add_argument('--known-hosts',type=Path,required=True,help='Pinned GitHub SSH host key file')
-    parser.add_argument('--target',type=Path,required=True,help='Operator-provisioned publication target')
     args = parser.parse_args()
     os.umask(0o077)
     state = args.state.absolute()
@@ -102,11 +100,10 @@ def main():
     if not repo.is_dir():
         subprocess.run(['/usr/bin/git','init','--bare','-q','--template=','--object-format=sha1',str(repo)],check=True,
                        env={'PATH':'/usr/bin:/bin','HOME':'/nonexistent','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null'})
-    repository, branch, prefix = target(args.target)
-    git = GitNotes(repo, remote=f'git@github.com:{repository}.git', branch=branch, prefix=prefix)
+    git = GitNotes(repo, remote=SSH_REMOTE)
     ssh_transport(git,args.ssh_key,args.known_hosts)
     head = git.head()
-    git.git('fetch','--no-tags','--no-recurse-submodules',git.remote,git.branch)
+    git.git('fetch','--no-tags','--no-recurse-submodules',git.remote,BRANCH)
     need(git.git('rev-parse','FETCH_HEAD').decode().strip()==head, 'Diary ref changed during startup.')
     git.tree(head)
     if args.check:
@@ -119,7 +116,7 @@ def main():
         need(listener.family==socket.AF_UNIX and listener.getsockname()==LOCAL_SOCKET and
              listener.getsockopt(socket.SOL_SOCKET,socket.SO_ACCEPTCONN), 'Unexpected publisher listener.')
         print('Notes publisher ready: verified diary branch; serving the local Unix socket.',flush=True)
-        serve(git,listener,binding=target_id(repository,branch,prefix))
+        serve(git,listener,local=True)
 
 if __name__=='__main__':
     main()

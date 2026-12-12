@@ -1,0 +1,32 @@
+# Private staging; the production domains and public listeners are not changed.
+server {
+ listen 127.0.0.1:8080;
+ server_name localhost 127.0.0.1;
+ access_log off;
+ client_max_body_size 32m;
+ include /etc/nginx/snippets/pi-nikita-site-entry.conf;
+ include /etc/nginx/snippets/nikita-home-save.conf;
+ include /etc/nginx/snippets/pi-web-owner-notes.conf;
+ location = /_site/workspace-title.js { alias /opt/workspace-branding/nikita.js; default_type application/javascript; }
+ location ^~ /dots-room/ { return 503; }
+ location / {
+   proxy_pass http://127.0.0.1:5670;
+   proxy_set_header Host $http_host;
+   proxy_set_header X-Forwarded-Proto $scheme;
+   proxy_set_header X-Real-IP $remote_addr;
+   proxy_http_version 1.1;
+   proxy_buffering off;
+   proxy_read_timeout 3600s;
+ }
+}
+server {
+ listen 127.0.0.1:8081;
+ server_name localhost 127.0.0.1;
+ access_log off;
+ client_max_body_size 32m;
+ location / {
+   include /etc/curvelab-route/upstream.conf;
+   proxy_set_header Host $http_host;
+   proxy_set_header X-Forwarded-Proto $scheme;
+ }
+}

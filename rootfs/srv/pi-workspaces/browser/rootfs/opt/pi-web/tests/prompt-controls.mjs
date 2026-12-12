@@ -48,7 +48,7 @@ try {
   assert.ok(system === fixture.system, `System mismatch case ${index}: actual=${system.length}, expected=${fixture.system.length}, start=${JSON.stringify(system.slice(0,100))}, end=${JSON.stringify(system.slice(-100))}, nonfixture=${JSON.stringify([...system].filter(c=>c!==fixture.system[0]).slice(0,100))}, systemMessages=${payload.messages.filter(m=>m.role==='system'||m.role==='developer').length}`);
   assert.ok(!JSON.stringify(payload).includes('SHOULD_NOT_LEAK'));
   const tools=payload.tools||[];
-  if(fixture.tools)assert.deepEqual(tools.map(t=>t.function.name).sort(),['web_search','web_read','lightcone_archive','generate_image'].sort());
+  if(fixture.tools)assert.deepEqual(tools.map(t=>t.function.name).sort(),['web_search','web_read','generate_image'].sort());
   else assert.equal(tools.length,0);
   const current = payload.messages.at(-1).content;
   assert.equal(typeof current === 'string' ? current : current.map(part => part.text || '').join(''), 'CURRENT_FIXTURE');

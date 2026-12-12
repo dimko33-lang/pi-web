@@ -5,6 +5,9 @@
   let levels = [];
   let control, button, menu;
   let saving = false;
+  const displayLevel = level => ['openai/gpt-6.3-astra','openai-key/gpt-6.3-astra'].includes(currentModel)
+    ? ({low:'Low', medium:'Medium', high:'High', xhigh:'XHigh', max:'Max'}[level] ?? level)
+    : level;
   const style = document.createElement('style');
   style.textContent = '.chat-usage .thinking-control{display:inline-flex;align-items:center;flex:0 0 9ch;width:9ch;gap:4px;margin-left:-4px}.chat-usage .thinking-control[hidden]{display:inline-flex;visibility:hidden;pointer-events:none}.chat-usage .thinking-choice{appearance:none;background:none;border:0;box-shadow:none;color:inherit;font:inherit;padding:2px 0;cursor:pointer;flex:1;min-width:0;text-align:left}.thinking-choice:focus-visible{outline:1px solid currentColor;outline-offset:2px}.thinking-menu{position:fixed;z-index:10020;background:var(--chat-surface,#353536);color:#ddd;border:1px solid var(--chat-surface-border,#4b4b4c);border-radius:9px;padding:5px;min-width:120px;max-height:60dvh;overflow:auto;box-shadow:0 8px 30px #0006}.thinking-menu[hidden]{display:none}.thinking-menu button{display:block;width:100%;border:0;background:none;color:inherit;font:13px/1.5 system-ui;text-align:left;padding:6px 12px;border-radius:5px;cursor:pointer}.thinking-menu button:hover,.thinking-menu button:focus-visible,.thinking-menu button[aria-checked="true"]{background:var(--chat-surface-hover,#414142);outline:none}';
   document.head.append(style);
@@ -26,7 +29,7 @@
     menu.replaceChildren(...levels.map(level => {
       const item = document.createElement('button');
       item.type = 'button';
-      item.textContent = level;
+      item.textContent = displayLevel(level);
       item.setAttribute('role', 'menuitemradio');
       item.setAttribute('aria-checked', String(level === currentLevel));
       item.onclick = () => choose(level);
@@ -110,7 +113,7 @@
       if (JSON.stringify(levels) !== JSON.stringify(state.levels) || currentLevel !== state.level) close();
       levels = state.levels;
       currentLevel = state.level;
-      button.textContent = currentLevel;
+      button.textContent = displayLevel(currentLevel);
       control.hidden = levels.length < 2;
     } catch { /* Preserve the last confirmed preference when offline. */ }
   };

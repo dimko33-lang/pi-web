@@ -1,4 +1,4 @@
-"""Fresh-instance inputs for the reference services. No production data or network calls."""
+"""Fresh-instance inputs. Identity and credentials are never part of the display catalog."""
 import ipaddress
 import json
 import re
@@ -10,7 +10,7 @@ B='/srv/pi-workspaces/browser/rootfs'
 APP=B+'/opt/pi-web'
 DATA='/srv/pi-workspaces/nikita/rootfs/opt/pi-web/data'
 STATE='/var/lib/pi-web-installer'
-VERSION='0.16.2-rc.6'
+VERSION='0.16.2-rc.7'
 RELEASE='/opt/pi-web-release-'+VERSION
 DEFAULTS=META/'reference-defaults.json'
 
@@ -24,94 +24,79 @@ def domain_name(domain,ip):
     return domain
 
 def new_instance(domain,override=None):
-    schema=load(META/'bindings.json');raw={}; hosts={'SITE_HOST':domain,'SITE_WWW':'www.'+domain,'PANEL_HOST':'panel.'+domain,'EDITOR_HOST':'editor.'+domain,'EDITOR_WWW':'www.editor.'+domain,'ARRI_HOST':'static.'+domain,'PUBLIC_HOST':'pi.'+domain,'FORMER_PANEL_HOST':'panel.'+domain}
-    for i,(k,t) in enumerate(schema.items()):
-        if t in ('derived','venv-instance'):continue
+    schema=load(META/'bindings.json')
+    hosts={'SITE_HOST':domain,'SITE_WWW':'www.'+domain,'PANEL_HOST':'panel.'+domain,'EDITOR_HOST':'editor.'+domain,'EDITOR_WWW':'www.editor.'+domain,'ARRI_HOST':'static.'+domain,'PUBLIC_HOST':'pi.'+domain,'FORMER_PANEL_HOST':'panel.'+domain}
+    raw={}
+    for k,t in schema.items():
+        if t in ('derived','venv-instance','host-regex'):continue
         if t=='host':v=hosts[k]
-        elif t=='integer':v=None  # No peer exists until explicit enrollment.
+        elif t=='integer':v=None
         elif t.startswith('hex'):v=secrets.token_hex(int(t[3:])//2)
         elif t=='secret64':v=secrets.token_hex(32)
-        elif t=='access-token':v=secrets.token_urlsafe(32)
-        elif t=='label':v={'PERSONAL_DM_LABEL':'Individual DM','SECOND_DM_LABEL':'Private DM'}.get(k,'Owner')
-        elif t=='pin-title':v='Main Record'
-        elif t=='identifier':v='-'  # Not a Telegram handle, avatar or local authority.
+        elif t=='identifier':v='-'
         else:raise ValueError('Unexpected binding kind: '+t)
         raw[k]=v
-    person=second=None
-    if isinstance(override,dict):
-        override=override.copy();person=override.pop('PERSONAL_DM_ID',None)
-        second=override.pop('SECOND_DM_ID',None)
-        for peer in (person,second):
-            if peer is not None and (not isinstance(peer,str) or not re.fullmatch('[1-9][0-9]{0,15}',peer) or int(peer)>=2**53):raise ValueError('Invalid private DM binding')
-    if override is not None:
-        if not isinstance(override,dict) or set(override)-set(raw):raise ValueError('Unknown private binding')
-        raw.update(override)
-    values=bindings(schema,raw)
-    names=[values[k] for k in hosts if k!='FORMER_PANEL_HOST']
+    if override is not None and not isinstance(override,dict):raise ValueError('Invalid private bindings')
+    values=dict(override or {})
+    private={k:values.pop(k,None) for k in ('PERSONAL_DM_ID','SECOND_DM_ID')}
+    if set(values)-set(raw):raise ValueError('Unknown private binding')
+    raw.update(values)
+    # Validate the IDs together but do not render named DM IDs into code.
+    bindings({**schema,**dict.fromkeys(private,'integer')},{**raw,**private})
+    names=[raw[k] for k in hosts if k!='FORMER_PANEL_HOST']
     if len(names)!=len(set(names)):raise ValueError('TLS virtual hosts must be distinct')
-    label=values['PERSONAL_DM_LABEL'];identities=[p for p in (person,second,raw['OWNER_ID'],raw['ACCOUNT_ID']) if p]
-    if len(identities)!=len(set(identities)) or label==values['SECOND_DM_LABEL']:raise ValueError('Duplicate private identity or label')
-    return {'bindings':raw,'personalLabel':label,'personalPeer':person,'secondPeer':second,'panelPassword':secrets.token_urlsafe(32),'entryKey':secrets.token_urlsafe(32)}
+    return {'bindings':raw,'private':private,'panelPassword':secrets.token_urlsafe(32),
+            'entryKey':secrets.token_urlsafe(32),'editorPassword':secrets.token_urlsafe(32)}
 
-def catalog(cfg):
-    entries=load(DEFAULTS)['catalog']; peers={**cfg['bindings'],'PERSONAL_DM_ID':cfg['personalPeer'],'SECOND_DM_ID':cfg.get('secondPeer')}
+def catalog(cfg,account='nikita'):
+    entries=load(DEFAULTS)['accounts'][account]['catalog']
+    peers={**cfg['bindings'],**cfg['private']}
     for e in entries:
-        peer=peers.get(e.pop('binding',None));e['chatId']=(-1 if e['kind']=='group' else 1)*int(peer) if peer else None
-        if e['id'] in ('individual_dm','individual_2_dm'):
-            e['label']=cfg['personalLabel'] if e['id']=='individual_dm' else cfg['bindings']['SECOND_DM_LABEL']
-            if peer:e['id']='dm_'+peer
+        peer=peers.get(e.pop('binding',None))
+        e['chatId']=(-1 if e['kind']=='group' else 1)*int(peer) if peer else None
+        if e['id'] in ('individual_dm','individual_2_dm') and peer:e['id']='dm_'+peer
     return entries
 
 def seeds(cfg):
-    """(path, bytes, mode, user, group) for a NEW instance; never migrations."""
-    v=bindings(load(META/'bindings.json'),cfg['bindings']); out={}
-    source=load(DEFAULTS);slots=catalog(cfg)
-    def resolve(obj):
-        if isinstance(obj,str):return re.sub(r'@@([A-Z_0-9]+)@@',lambda m:v[m[1]],obj)
-        if isinstance(obj,dict):return {k:resolve(x) for k,x in obj.items()}
-        return obj
-    def raw(p,text,mode,u,g):out[p]=(text,mode,u,g)
+    """Only new-instance state. Public Notes are verified payload, not empty seeds."""
+    out={}; source=load(DEFAULTS); inst='/etc/pi-web-instance'
     def put(p,s,mode=0o600,u='root',g='root'):
         out[p]=((s if isinstance(s,str) else json.dumps(s,ensure_ascii=False))+'\n',mode,u,g)
-    views={e['id']:p['chatId'] for e,p in zip(source['catalog'],slots) if e['id'] in ('moisimeiz','salon_nikita','individual_dm','individual_2_dm')}
-    views['individual_2']=views.pop('individual_2_dm');views['individual']=views.pop('individual_dm');put('/etc/nikita-history-views.json',views,0o640,'root','pi-nikita')
     put(B+'/etc/pi-web.env','PI_WEB_PASSWORD='+cfg['panelPassword'])
     put(B+'/etc/site-entry.json',{'key':cfg['entryKey'],'apps':[{'path':'/','url':'http://127.0.0.1:5670/','key':cfg['panelPassword'],'cookie':'cl_sid','check':'/api/settings'}]},0o640,'root','pi-browser')
-    # 95-browser-admin resets EnvironmentFile=; load the private catalog AFTER that reset.
+    # Load AFTER the EnvironmentFile reset in 95-browser-admin.conf.
     put('/etc/systemd/system/pi-nikita.service.d/99-instance-catalog.conf','[Service]\nEnvironmentFile=/etc/pi-web-instance/profile-catalog.env',0o644)
-    put('/etc/pi-web-instance/profile-catalog.env',"PI_WEB_CONVERSATION_TITLE="+source['title']+"\nPI_WEB_CONVERSATION_PROFILES='"+json.dumps(slots,separators=(',',':'))+"'")
-    raw(B+'/etc/browser-system.txt',source['browserSystem'],0o640,'root','pi-browser');put(APP+'/data/sessions.json',{},0o600,'pi-browser','pi-browser');put('/var/lib/pi-browser-admin/state.json',{'root':False})
-    for n,s in source['roleFiles'].items():raw(TG+'/'+n,resolve(s),0o640,'pi-nikita','pi-nikita')
-    for root,prefix,model,thinking,settings,u in [(APP+'/data','browser','browser-model.txt','browser-thinking.json','browser-settings.json','pi-browser'),(DATA,'telegram','model.txt','chat-thinking.json','settings.json','pi-nikita')]:
-        mode=0o660 if root==DATA else 0o600
-        raw(root+'/'+model,source[prefix+'Model'],mode,u,u);put(root+'/'+thinking,source[prefix+'Thinking'],mode,u,u);put(root+'/'+settings,resolve(source[prefix+'Settings']),mode,u,u)
-    profiles={p['id']:resolve(source['profiles'][e['id']]) for p,e in zip(slots,source['catalog'])}
-    modes={str(p['chatId']):source['addressModes'][p['id']] for p in slots if p['chatId'] and p['id'] in source['addressModes']}
-    put(DATA+'/addressing.json',{'names':source['addressNames'],'chatModes':modes},0o660,'pi-nikita','pi-nikita')
-    put(DATA+'/conversation-profiles.json',{'version':1,'revision':0,'profiles':profiles},0o660,'pi-nikita','pi-nikita')
-    for n in ('index.json','index.owner.json'):put('/var/lib/nikita-publications/'+n,[],0o644,'pi-nikita','pi-nikita')
-    history='/var/lib/nikita-salon-history';author=('user'+v['ACCOUNT_ID']) if cfg['bindings']['ACCOUNT_ID'] else None
-    feed={'author':{'id':author} if author else {},'messages':[]}
-    for n in ['piwep','lightcone','curvelab','arri','lake','owner_dm','guest_dm']:put(history+'/'+n+'/messages.json',[],0o644,'pi-nikita','pi-nikita')
-    for p in ['/var/lib/nikita-salon-piwep/messages.json','/var/lib/nikita-salon-piwep/lightcone/messages.json','/var/lib/nikita-live-archive/messages/'+(author or 'unbound')+'.json']:put(p,feed,0o644,'pi-nikita','pi-nikita')
-    put('/var/lib/nikita-live-archive/authors.json',[],0o644,'pi-nikita','pi-nikita')
-    # Same two account stores as the reference. A clean install has neither a session nor authority over a peer.
-    inst='/etc/pi-web-instance';dim='/var/lib/pi-telegram-accounts/dim';ds=dim+'/state';dp=dim+'/panel';du='pi-tg-dim'
-    dc=[{**e,'chatId':None} for e in source['catalog'] if e['id']!='individual_2_dm']
-    for e in dc:e.pop('binding',None)
-    registry=[dict(key='nikita',label='Nikita',original=True,user='pi-nikita',state='/opt/tg-agent',data=DATA,base=TG+'/working-rules.md',identity=inst+'/nikita-identity.json',inspection='/run/nikita-owner-json',initial={}),dict(key='dim',label='Dim',original=False,user=du,state=ds,data=dp+'/data',base=dp+'/working-rules.md',identity=inst+'/dim-identity.json',inspection='/run/pi-tg-panel-dim',initial={},catalog=dc,projectPeers={},allowedPrivatePeers=[])]
-    put(inst+'/telegram-accounts.json',registry,0o640,'root','pi-browser');put(inst+'/nikita-shared','',0o644)
-    put('/etc/curvelab-editor.env','PORT=5080')
-    original=source['modelMetadata'];cmd='!/usr/bin/python3 -I /usr/local/lib/pi-owner-auth/client.py '
-    for home,user,providers,metadata in [(B+'/root','pi-browser',['openai','deepseek'],True),(TG+'/home','pi-nikita',['openai','deepseek','moonshotai','openrouter'],True),(ds+'/home',du,['openai','deepseek'],False)]:
-        put(home+'/.pi/agent/models.json',{'providers':{k:{**(original['providers'].get(k,{}) if metadata else {}),'apiKey':cmd+k} for k in providers}},0o600,user,user)
-    for name,src in [('model.txt',source['telegramModel']),('settings.json',resolve(source['telegramSettings'])),('chat-thinking.json',source['telegramThinking']),('addressing.json',{'names':source['addressNames'],'chatModes':{}}),('conversation-profiles.json',{'version':1,'revision':0,'profiles':{e['id']:resolve(source['profiles'][e['id']]) for e in dc},'bindings':{}})]:put(dp+'/data/'+name,src,0o640,'pi-browser',du)
-    raw(dp+'/working-rules.md',resolve(source['roleFiles']['working-rules.md']),0o640,'root',du)
-    if cfg['bindings']['OWNER_ID'] and cfg['bindings']['ACCOUNT_ID']:
-        put(inst+'/telegram-identity-bound','',0o600);put(inst+'/nikita-identity.json',{'account_id':int(v['ACCOUNT_ID'])},0o640,'root','pi-browser')
-    for name in ('archive-a','archive-b'):put('/opt/projects/'+name+'/authors.json',[],0o644)
-    # Do not start a copied Telegram identity. The operator enrolls an independent
-    # account or makes an exclusive handoff, then explicitly enables these units.
-    for name in ('tg-agent.service','nikita-restart.service','nikita-salon-history.service','nikita-salon-piwep.service'):
-        put('/etc/systemd/system/'+name+'.d/99-enrollment.conf','[Unit]\nConditionPathExists=/etc/pi-web-instance/telegram-enrolled\nConditionPathExists=/etc/pi-web-instance/telegram-identity-bound',0o644)
+    slots=json.dumps(catalog(cfg),ensure_ascii=False,separators=(',',':'))
+    if "'" in slots or '\n' in source['title']:raise ValueError('Unsafe environment catalog')
+    put(inst+'/profile-catalog.env',"PI_WEB_CONVERSATION_TITLE="+source['title']+"\nPI_WEB_CONVERSATION_PROFILES='"+slots+"'")
+    out[B+'/etc/browser-system.txt']=('',0o640,'root','pi-browser')
+    out[B+'/opt/ENVIRONMENT.md']=('',0o644,'root','root')
+    put(APP+'/data/sessions.json',{},0o600,'pi-browser','pi-browser')
+    put('/var/lib/pi-browser-admin/state.json',{'root':False})
+    for n in source['roleFiles']:out[TG+'/'+n]=('',0o640,'pi-nikita','pi-nikita')
+    for file,key in [('browser-model.txt','browserModel'),('browser-thinking.json','browserThinking'),('browser-settings.json','browserSettings')]:
+        put(APP+'/data/'+file,source[key],0o600,'pi-browser','pi-browser')
+    dim='/var/lib/pi-telegram-accounts/dim';ds=dim+'/state';dp=dim+'/panel';du='pi-tg-dim'
+    out[dp+'/working-rules.md']=('',0o640,'root',du)
+    registry=[]
+    for key,user,state,data,base,inspection in [('nikita','pi-nikita','/opt/tg-agent',DATA,TG+'/working-rules.md','/run/nikita-owner-json'),('dim',du,ds,dp+'/data',dp+'/working-rules.md','/run/pi-tg-panel-dim')]:
+        a=source['accounts'][key];slots=catalog(cfg,key);original=key=='nikita'
+        registry.append(dict(key=key,label=a['label'],original=original,user=user,state=state,data=data,base=base,identity=inst+'/'+key+'-identity.json',inspection=inspection,initial={},catalog=[] if original else slots))
+        profiles={slot['id']:a['profiles'][entry['id']] for slot,entry in zip(slots,a['catalog'])}
+        modes={str(slot['chatId']):a['addressModes'][entry['id']] for slot,entry in zip(slots,a['catalog']) if slot['chatId'] and entry['id'] in a['addressModes']}
+        config={'version':1,'revision':0,'profiles':profiles}
+        if not original:config['bindings']={}
+        for name,value in [('model.txt',a['model']),('settings.json',a['settings']),('chat-thinking.json',a['thinking']),('addressing.json',{'names':a['addressNames'],'chatModes':modes}),('conversation-profiles.json',config)]:
+            if original and name!='conversation-profiles.json':
+                put(data+'/'+name,value,0o600)  # Read-only ACLs are applied by the installer.
+            else:
+                put(data+'/'+name,value,0o640,'pi-browser',user)
+    put(inst+'/telegram-accounts.json',registry,0o640,'root','pi-browser')
+    put('/etc/curvelab-editor.env','PORT=5080\nEDITOR_BASE_PATH=/\nEDITOR_PUBLIC_VIEW=0\nEDITOR_PASSWORD='+cfg['editorPassword'])
+    for role,home,user in [('browser',B+'/root','pi-browser'),('nikita',TG+'/home','pi-nikita'),('dim',ds+'/home',du)]:
+        providers=source['modelMetadata'][role]
+        for k,meta in providers.items():
+            if k not in ('openai','openai-key','deepseek','moonshotai','openrouter'):raise ValueError('Unknown auth provider')
+            meta['apiKey']='!/usr/bin/python3 -I /usr/local/lib/pi-owner-auth/client.py '+k
+        put(home+'/.pi/agent/models.json',{'providers':providers},0o600,user,user)
     return out

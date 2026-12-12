@@ -43,7 +43,7 @@ def _hide(text):
     return '\n'.join(_HIDDEN * len(line) for line in text.split('\n'))
 
 
-def _plain_address_text(text, entities=(), *, named_title=None):
+def _plain_address_text(text, entities=()):
     # Entity offsets are UTF-16 code units, including astral emoji before the entity.
     text = add_surrogate(text)
     chars = list(text)
@@ -51,14 +51,7 @@ def _plain_address_text(text, entities=(), *, named_title=None):
         if isinstance(e, _HIDDEN_ENTITIES):
             end = e.offset + e.length
             chars[e.offset:end] = _hide(text[e.offset:end])
-    def hide_literal(m):
-        value = m[0]
-        # A caller may allow one fixed title in typographic quotes, not an instruction.
-        if (named_title and value[0]+value[-1] in ('«»', '""', '“”', '„“')
-                and value[1:-1].casefold() == named_title.casefold()):
-            return value
-        return _hide(value)
-    text = _LITERAL.sub(hide_literal, ''.join(chars))
+    text = _LITERAL.sub(lambda m: _hide(m[0]), ''.join(chars))
     chars = list(text)
     ids = set()
     for e in entities:
@@ -122,14 +115,14 @@ def _rich_address_text(rich):
     return _plain_address_text(''.join(runs), entities)
 
 
-def address_text(message, *, named_title=None):
+def address_text(message):
     """Only the current author's addressable text; never Reply/forward context."""
     if getattr(message, 'fwd_from', None):
         return AddressText()
     plain = getattr(message, 'raw_text', None) or getattr(message, 'message', None) or ''
     rich = _rich_address_text(getattr(message, 'rich_message', None))
     if plain:
-        surface = _plain_address_text(plain, getattr(message, 'entities', None) or (), named_title=named_title)
+        surface = _plain_address_text(plain, getattr(message, 'entities', None) or ())
         return AddressText(surface.text, surface.user_ids | rich.user_ids)
     return rich
 

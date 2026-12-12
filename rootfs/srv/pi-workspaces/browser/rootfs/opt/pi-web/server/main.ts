@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process';
 import { rootAvailable, currentRootMode, setRootMode } from './execution.ts';
-import { createConnection as accountSocket } from 'node:net';
 import { createChatLive } from './chat-live.ts';
 import { createStreamDelivery } from './stream-delivery.ts';
 import { createVision } from './vision.ts';
@@ -26,14 +25,13 @@ import { omitSessionMessage, restoreSessionMessage } from './message-deletion.ts
 import { createTranscriptDeletion, isServerNotice } from './transcript-deletion.ts';
 import { createSourceArchive } from './source-archive.ts';
 import { createFilesRouter } from './files.ts';
+import { nativeVideoSource, type VideoSource } from '/usr/local/lib/pi-telegram/native-video.ts';
 import { askAgent, isBusy, clearBusy, resetSession, useSession, currentSession, sessionsDir, webBasePrompt, piContextConfig } from './agent.ts';
 import { sessionFile, sessionFiles, readSession, sumFiles, usageForSession, costAsSonnet, listChats, readSessionMessages } from './usage.ts';
-import { MODELS, DEFAULT_MODEL, loadSaved, getModel as legacyWebModel, availableModels, terminalCatalog, verifyTerminalModel } from './models.ts';
+import { MODELS, DEFAULT_MODEL, loadSaved, getModel as legacyWebModel, availableModels, terminalCatalog, verifyTerminalModel, PAID_ASTRA } from './models.ts';
 import { piContextStatus } from './pi-context.ts';
 import { ChatThinking, chatThinking } from './chat-thinking.ts';
 import { createConversationProfiles, ProfileConflict } from './conversation-profiles.ts';
-import { createRoomSettingsWriter } from './room-owner-settings.ts';
-import { coreReviewRouter } from './core-review.ts';
 import { createCurveWindow } from './curve-window.ts';
 import { createOwnerRequestInspection } from './owner-request-inspection.ts';
 import { createOpenAIAccountRouter } from './openai-account.ts';
@@ -111,10 +109,11 @@ app.use(async (req, res, next) => {
   next();
 });
 
-app.use('/files', await createFilesRouter({
+const uploadedFiles = await createFilesRouter({
   directory: path.join(DATA_DIR, 'uploads'), publicDirectory: PUBLIC,
   maxBytes: Number(process.env.PI_WEB_UPLOAD_MAX_MB || 1024) * 1024 ** 2
-}));
+});
+app.use('/files', uploadedFiles);
 
 // --- API ---
 
@@ -188,6 +187,19 @@ app.post('/api/chat', async (req, res) => {
     });
   }
 
+  let nativeAudio: {path:string; format:string} | undefined;
+  let nativeVideo: VideoSource | undefined;
+  if (profile.model === PAID_ASTRA && req.body?.uploadId !== undefined) {
+    try {
+      if (typeof req.body.uploadId !== 'string') throw Error('Invalid upload');
+      const file = await uploadedFiles.entry(req.body.uploadId);
+      const ext = path.extname(file.localPath).slice(1);
+      const format = ['opus','oga'].includes(ext) ? 'ogg' : ext;
+      nativeVideo = nativeVideoSource(file.localPath, file.name, file.mime);
+      if (!nativeVideo && ['mp3','ogg','wav'].includes(format)) nativeAudio = { path: file.localPath, format };
+    } catch { return res.status(400).json({error:'Current upload not found.'}); }
+    if (isBusy()) return res.status(409).json({error:'The model is busy. Messages are not queued.'});
+  }
   const visionTurn = vision.beginTurn(req.cookies?.cl_sid);
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('X-Accel-Buffering', 'no');
@@ -267,7 +279,8 @@ app.post('/api/chat', async (req, res) => {
       /* Revocable permission for this turn; no image is attached automatically. */
       vision: visionTurn,
       notes: privatePanel && hasOwnerSession(req),
-      profile, root,
+      profileSettings: privatePanel && hasOwnerSession(req) ? webSelfEditor(() => hasOwnerSession(req) && !res.destroyed) : undefined,
+      profile, root, nativeAudio, nativeVideo,
       onTools
     };
     const reply = await askAgent(message, onProgress, onStage, opts);
@@ -534,14 +547,13 @@ app.post(['/api/chat/stop', '/api/chat/unlock'], requireAuth, (req, res) => {
 const SETTINGS_FILE = path.join(DATA_DIR, 'browser-settings.json');
 // Installation-owned registry: request parameters never become filesystem paths.
 const tgAccounts: {key:string;label:string;data:string;base:string;identity:string;inspection:string;initial:Record<string,number>;catalog?:Parameters<typeof createConversationProfiles>[0]['catalog'];original?:boolean}[] = JSON.parse(fs.readFileSync('/etc/pi-web-instance/telegram-accounts.json','utf8'));
-if (tgAccounts.filter(a=>a.original===true).length!==1 || tgAccounts.some(a=>! /^[a-z][a-z0-9_-]{0,31}$/.test(a.key)) || new Set(tgAccounts.map(a=>a.key)).size!==tgAccounts.length) throw Error('Invalid Telegram accounts');
+if (tgAccounts.filter(a=>a.original===true).length!==1 || tgAccounts.some(a=>a.key==='web' || ! /^[a-z][a-z0-9_-]{0,31}$/.test(a.key)) || new Set(tgAccounts.map(a=>a.key)).size!==tgAccounts.length) throw Error('Invalid Telegram accounts');
 const originalAccount=tgAccounts.find(a=>a.original===true)!;
 // A deployment typo must not turn two account names into writers of the same store or ticket.
 for (const field of ['data','inspection'] as const) {
   if (new Set(tgAccounts.map(a=>fs.existsSync(a[field])?fs.realpathSync(a[field]):path.resolve(a[field]))).size!==tgAccounts.length) throw Error('Shared Telegram account path: '+field);
 }
 const privatePanel=Boolean(process.env.PI_WEB_PASSWORD || process.env.PI_WEB_PASSWORD_HASH);
-if (privatePanel) app.use('/api/core-review',requireAuth,coreReviewRouter({verifierUid:0,owner:hasOwnerSession}));
 function tgIdentity(a:typeof tgAccounts[number]) { try { return JSON.parse(fs.readFileSync(a.identity,'utf8')).account_id; } catch(e) { if ((e as NodeJS.ErrnoException).code==='ENOENT') return null; throw e; } }
 app.get('/api/telegram/accounts',requireAuth,(_req,res)=>res.set('Cache-Control','no-store').json({original:originalAccount.key,accounts:tgAccounts.map(a=>({key:a.key,label:a.label,identity:tgIdentity(a)}))}));
 const SETTINGS_DEF = { customOn: true, customPrompt: '', character: '', memory: true, systemPrompt: true, root: false,
@@ -550,16 +562,14 @@ const SETTINGS_DEF = { customOn: true, customPrompt: '', character: '', memory: 
   /* Per-chat tail notes: appended to the very end of each Telegram request. */
   tailPiwep: '', tailDebri: '', tailLightcone: '', tailDirect: '',
   /* Enabled switch lives apart from the text so a note can be toggled without editing. */
-  tailPiwepOn: true, tailDebriOn: true, tailLightconeOn: true, tailDirectOn: true,
-  /* Per-chat speaking permission, not a personality: Telegram reads it each message. */
-  lightconeReplies: true, debriReplies: true };
+  tailPiwepOn: true, tailDebriOn: true, tailLightconeOn: true, tailDirectOn: true };
 
 function readSettings(file = SETTINGS_FILE): any | null {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
 }
 
 const webCompatKeys = ['tailPiwep','tailDebri','tailLightcone','tailDirect','tailPiwepOn','tailDebriOn',
-  'tailLightconeOn','tailDirectOn','lightconeReplies','debriReplies'];
+  'tailLightconeOn','tailDirectOn'];
 function webCompatibility(source: object) {
   return Object.fromEntries(Object.entries(source).filter(([key, value]) => webCompatKeys.includes(key)
     && (typeof SETTINGS_DEF[key] === 'boolean' ? typeof value === 'boolean' : typeof value === 'string' && value.length <= 4000)));
@@ -568,9 +578,10 @@ const webProfiles = createConversationProfiles({
   title: 'Web', directory: DATA_DIR, file: SETTINGS_FILE, legacyWeb: true, bound: false,
   webRoot: { available: privatePanel && rootAvailable, read: () => privatePanel && currentRootMode() }, webCompatibility,
   catalog: [{ id: 'web', label: 'Web', chatId: null, kind: 'web', tailKey: '' }],
-  ownerWebSave:saveWebSettings, basePrompt: webBasePrompt,
+  basePrompt: webBasePrompt,
   models: () => availableModels(null).map(m => m.id),
   thinking: model => chatThinking.get(model, piContextConfig()),
+  saveOwnerWeb: (revision,patch,beforeCommit)=>saveWebSettings(revision,patch,undefined,undefined,beforeCommit),
   defaults: () => {
     const legacy = { ...SETTINGS_DEF, ...(readSettings() || {}) };
     const naked = process.env.PI_WEB_NAKED === '1';
@@ -586,7 +597,24 @@ async function webThinking(settings: { model: string; thinking: string }) {
   const meta = await chatThinking.get(settings.model, piContextConfig());
   return { ...meta, level: meta.levels.includes(settings.thinking) ? settings.thinking : meta.level };
 }
-async function saveWebSettings(revision: number, patch: unknown, history?: 'reset' | 'restore', compatibility?: Record<string, unknown>) {
+function webSelfEditor(authorized: () => boolean) {
+  let revision: number | undefined, attempted = false;
+  return async (request: any) => {
+    if (!authorized() || !request || typeof request !== 'object' || Array.isArray(request)) throw Error('Owner Web turn required');
+    const {action} = request;
+    if (action === 'read' && Object.keys(request).length === 1) {
+      const result = await webProfiles.operateProfile({action,profile:'web'},false,authorized,true);
+      revision = result.revision;
+      return result;
+    }
+    if (action !== 'self_save' || Object.keys(request).length !== 3 || !Object.hasOwn(request,'patch') ||
+        !Number.isSafeInteger(request.revision) || request.revision !== revision) throw Error('Read this Web profile in this turn first');
+    if (attempted) throw Error('One write per turn. Do not retry an unconfirmed change.');
+    attempted = true;
+    return webProfiles.operateProfile({...request,profile:'web'},false,authorized,true);
+  };
+}
+async function saveWebSettings(revision: number, patch: unknown, history?: 'reset' | 'restore', compatibility?: Record<string, unknown>, beforeCommit?: () => void) {
   const { settings } = webProfiles.readWeb();
   if (patch && typeof patch === 'object' && 'model' in patch && typeof patch.model === 'string' && patch.model !== settings.model) {
     await verifyTerminalModel(patch.model, false);
@@ -595,7 +623,9 @@ async function saveWebSettings(revision: number, patch: unknown, history?: 'rese
     throw new ProfileConflict('Wait for the active task before changing execution or memory settings');
   }
   return webProfiles.saveWeb(revision, patch, history, compatibility, () => {
-    if (history && isBusy()) throw new ProfileConflict('Wait for the active task');
+    if (isBusy() && (history || patch && typeof patch === 'object' && 'memory' in patch && patch.memory !== settings.memory))
+      throw new ProfileConflict('Wait for the active task before changing execution or memory settings');
+    beforeCommit?.();
   });
 }
 function saveWebRoot(req, value: unknown) {
@@ -606,7 +636,7 @@ function saveWebRoot(req, value: unknown) {
 }
 function browserSettings() {
   const { data, settings } = webProfiles.readWeb();
-  return { ...SETTINGS_DEF, ...data.compatibility, ...settings };
+  return { ...SETTINGS_DEF, ...webCompatibility(data.compatibility || {}), ...settings };
 }
 
 // Only presentation files from the original Salon. Never serve its document root as static content.
@@ -614,28 +644,43 @@ const salonRoot=process.env.PI_WEB_SALON_ASSETS || '/var/www/nikita-site';
 if(privatePanel) app.get(/^\/nikita\/(app\.js|style\.css|vendor\/(?:marked\.js|purify\.js|plotly\.js|katex\/(?:katex\.min\.(?:js|css)|fonts\/KaTeX_[A-Za-z0-9_-]+\.woff2)))$/,requireAuth,(req,res)=>{
  res.sendFile(req.params[0],{root:salonRoot,dotfiles:'deny'});
 });
-const ownerTargets=[()=>webProfiles.ownerTargets('web')];
+const telegramProfileRouters = new Map<string, ReturnType<typeof createConversationProfiles>>();
+function profileOwner(): number | undefined {
+  try {
+    const file = '/etc/pi-web-instance/room-grants.json';
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.uid !== 0 || (st.mode & 0o022) || st.size > 4096) return;
+    const owner = JSON.parse(fs.readFileSync(file,'utf8')).owner_id;
+    if (Number.isSafeInteger(owner) && owner > 0) return owner;
+  } catch { /* Missing or unverified grant denies access. */ }
+}
+function isProfileOwner(actor:unknown) {
+  return typeof actor === 'number' && actor === profileOwner();
+}
+function operateTelegramProfile(req: any) {
+  if (!isProfileOwner(req.actor) || !Number.isSafeInteger(req.message) || req.message <= 0 ||
+      !Number.isSafeInteger(req.peer) || req.peer === 0 || (req.peer > 0 && req.peer !== req.actor))
+    throw Error('Owner profile access required');
+  const group = req.peer < 0;
+  const fields = ['peer','actor','message','action'];
+  if (req.action === 'save' || req.action === 'self_save' && !group) fields.push('revision','patch');
+  else if (req.action !== 'read' && !(req.action === 'list' && !group)) throw Error('Invalid profile action');
+  if (!group && req.action !== 'list') fields.push('account','profile');
+  if (Object.keys(req).length !== fields.length || !fields.every(k=>Object.hasOwn(req,k))) throw Error('Invalid profile request');
+  if (req.action === 'list') return {profiles:[{account:'web',id:'web',label:'Web',kind:'web'},
+    ...[...telegramProfileRouters].flatMap(([account,router]) => router.profileCatalog().map(p => ({account,...p})))]};
+  const key = group ? originalAccount.key : req.account;
+  const router = key === 'web' ? webProfiles : telegramProfileRouters.get(key);
+  if (!router || !group && typeof req.profile !== 'string') throw Error('Unknown panel profile');
+  return router.operateProfile(req,group,()=>isProfileOwner(req.actor));
+}
 for (const account of tgAccounts) {
  const prefix='/api/telegram/accounts/'+account.key, TG_DATA_DIR=account.data;
  const TG_DEFAULTS_FILE=path.join(TG_DATA_DIR,'settings.json'),tgThinking=new ChatThinking(path.join(TG_DATA_DIR,'chat-thinking.json'));
- if(privatePanel && account!==originalAccount) app.get('/nikita/accounts/'+account.key+'/:profile/',requireAuth,(req,res)=>{
-   if(!/^[a-z][a-z0-9_-]{0,79}$/.test(req.params.profile))return res.sendStatus(404);
-   if(!req.path.endsWith('/'))return res.redirect(308,req.path+'/');
-   res.set({'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer'}).sendFile('index.html',{root:salonRoot});
- });
- if (privatePanel) app.get(prefix+'/history',requireAuth,(req,res)=>{
-   res.set('Cache-Control','no-store');const peer=Number(req.query.peer),before=Number(req.query.before||0);
-   if(!Number.isSafeInteger(peer)||!peer||!Number.isSafeInteger(before)||before<0)return res.sendStatus(400);
-   const profile=req.query.profile,order=req.query.order??'desc';
-   if(profile!==undefined && (account===originalAccount || typeof profile!=='string' || !/^[a-z][a-z0-9_-]{0,79}$/.test(profile) || !['asc','desc'].includes(String(order))))return res.sendStatus(400);
-   if(tgIdentity(account)===null)return res.json({rows:[],...(profile===undefined?{}:{next:null})});
-   const s=accountSocket('/run/pi-telegram-history-'+account.key+'.sock');let raw='';s.setEncoding('utf8');s.setTimeout(4000,()=>s.destroy());
-   s.on('connect',()=>s.write(JSON.stringify({peer,before,...(profile===undefined?{}:{profile,order})})+'\n'));s.on('data',b=>{raw+=b;if(raw.length>1800000)s.destroy();});s.on('error',()=>{});
-   s.on('close',()=>{try{const d=JSON.parse(raw);if(!Array.isArray(d.rows))throw Error();res.json(d);}catch{res.status(503).json({error:'Account history unavailable or peer not bound.'});}});
- });
  if (privatePanel) {
    const inspection=createOwnerRequestInspection(account.inspection);
-   app.use(account===originalAccount?[prefix+'/inspection','/api/owner-request-inspection']:prefix+'/inspection',requireAuth,inspection);
+   app.use(account===originalAccount?[prefix+'/inspection','/api/owner-request-inspection']:prefix+'/inspection',requireAuth,
+     (_req,res,next) => accountProfiles.inspectionAvailable() ? next() : res.sendStatus(403), inspection);
  }
  // The original IDs (including named DMs and multi-peer entries) already exist on disk.
  const catalog=account===originalAccount ? JSON.parse(process.env.PI_WEB_CONVERSATION_PROFILES || '[]')
@@ -662,13 +707,33 @@ for (const account of tgAccounts) {
    room={socket:path.join(account.inspection,'curvelab-profiles.sock'),peer:curvePeer,users,link:curveWindow?.approve};
   }
  }
- const profiles=createConversationProfiles({
-  ownerSocket:privatePanel&&account===originalAccount?path.join(account.inspection,'curvelab-profiles.sock'):undefined,
-  ownerReceipt:privatePanel&&account===originalAccount?createRoomSettingsWriter(()=>ownerTargets.flatMap(list=>list()),()=>catalog.find(e=>e.id==='piwep')?.chatId??null):undefined,
-  directory: TG_DATA_DIR, catalog, bound:account!==originalAccount, room,
+ const cone = catalog.find(e => e.id === 'lightcone');
+ let lightcone: Parameters<typeof createConversationProfiles>[0]['lightcone'];
+ if (privatePanel && account === originalAccount && cone && (!cone.kind || cone.kind === 'group') &&
+     typeof cone.chatId === 'number' && Number.isSafeInteger(cone.chatId) && cone.chatId < 0 &&
+     (!cone.chatIds || cone.chatIds.every(peer => peer === cone.chatId))) {
+   const peer = cone.chatId;
+   const users = (): number[] => {
+     try {
+       const file = '/etc/pi-web-instance/room-grants.json';
+       const st = fs.lstatSync(file);
+       if (!st.isFile() || st.uid !== 0 || (st.mode & 0o022) || st.size > 4096) return [];
+       const grant = JSON.parse(fs.readFileSync(file, 'utf8'));
+       const ids = grant.lightcone_users;
+       if (grant.lightcone_chat === peer && Array.isArray(ids) && ids.length <= 8 &&
+           ids.every(id => Number.isSafeInteger(id) && id > 0)) return ids;
+     } catch { /* Missing or unverified grant denies access. */ }
+     return [];
+   };
+   lightcone = {peer, users};
+ }
+ const accountProfiles = createConversationProfiles({
+  directory: TG_DATA_DIR, catalog, bound:account!==originalAccount, room, lightcone,
+  telegramReady: () => { const id = tgIdentity(account); return Number.isSafeInteger(id) && id > 0; },
+  profileControl: privatePanel && account===originalAccount ? {
+    socket:path.join(TG_DATA_DIR,'.lightcone-profiles.sock'),owner:isProfileOwner,operate:operateTelegramProfile
+  } : undefined,
   projectTasks: privatePanel && account===originalAccount ? {directory:account.inspection, owner:hasOwnerSession} : undefined,
-  development:privatePanel?{directory:account.inspection,account:account.key,identity:()=>tgIdentity(account),owner:hasOwnerSession,
-    provisioned:scope=>{try{const s=fs.lstatSync(path.join('/srv/nikita-projects/nikita/versions',scope));return s.isDirectory()&&s.uid===0&&!(s.mode&0o022);}catch{return false;}}}:undefined,
   // Both account views expose the same owner Web profile, not account-scoped settings.
   web: {
     describe: () => { const { data, entry, ...view } = webProfiles.readWeb(); return view; },
@@ -687,8 +752,6 @@ for (const account of tgAccounts) {
     return MODELS.map(model => model.id).filter(id => enabled.includes(id));
   },
   thinking: model => tgThinking.get(model, piContextConfig()),
-  notice: entry => entry.enabledKey && (readSettings(TG_DEFAULTS_FILE) || {})[entry.enabledKey] === false
-    ? 'The main chat switch is off. Enable it in Chat to allow replies.' : '',
   defaults: entry => {
     const saved = { ...SETTINGS_DEF, ...(readSettings(TG_DEFAULTS_FILE) || {}) };
     const tgModel = loadSaved(path.join(TG_DATA_DIR, 'model.txt'));
@@ -706,9 +769,9 @@ for (const account of tgAccounts) {
       replyMode: privateConversation ? 'all' : modes[String(entry.chatId)] || 'mention_reply',
       memoryEpoch: saved.memoryEpoch || 'initial', memoryResetAt: saved.memoryResetAt || 0 };
   }
- });
- ownerTargets.push(()=>profiles.ownerTargets(account.key,account===originalAccount));
- app.use(account===originalAccount?[prefix+'/profiles','/api/conversation-profiles']:prefix+'/profiles',requireAuth,profiles);
+});
+ telegramProfileRouters.set(account.key,accountProfiles);
+ app.use(account===originalAccount?[prefix+'/profiles','/api/conversation-profiles']:prefix+'/profiles',requireAuth,accountProfiles);
 }
 // Each native document still passes the original owner gate. Only top-level browser
 // navigations use the two-screen host; readers, embedded clients and APIs stay native.

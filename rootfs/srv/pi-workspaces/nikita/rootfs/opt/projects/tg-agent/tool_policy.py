@@ -10,14 +10,16 @@ POLICY = json.loads(Path('/usr/local/lib/pi-tools/policy.json').read_text())
 
 
 def tools_for_grants(*grants):
-    return frozenset(tool for grant in grants if grant for tool in POLICY[grant])
+    # The shared registry also serves other runtimes. Nikita exposes one native reader.
+    return frozenset(tool for grant in grants if grant for tool in POLICY[grant]) - {
+        'lightcone_archive', 'debri_archive', 'telegram_read', 'telegram_search', 'telegram_recall',
+    }
 
 
 def telegram_role_grants(role):
     return {
         'owner': ('telegram_operator', 'telegram_access_admin'),
-        'channel_owner': ('telegram_reader', 'telegram_operator'),
-        'channel': ('telegram_reader',),
+        'channel_owner': ('telegram_operator',),
     }.get(role, ())
 
 

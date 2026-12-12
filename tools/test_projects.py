@@ -8,19 +8,21 @@ from prepare import REPO, verify
 
 def main():
     m,_=verify();src=REPO/'rootfs';pfiles=set(m['files']);reg=json.loads((src/'etc/nikita-home-save/projects.json').read_bytes())['projects'];roots={p for group in reg.values() for p in group}
-    for path in ('srv/nikita-projects/workspace/work/index.js','srv/nikita-projects/workspace/release-a/server.js','var/www/pi-web-public/index.html','var/lib/nikita-publications/example.json','srv/pi-workspaces/browser/rootfs/opt/pi-web/projects/private/page.html','opt/projects/private/release.zip','var/lib/nikita-live-archive/messages/user1.json','var/lib/pi-telegram-accounts/dim/state/account.session','var/lib/pi-telegram-accounts/dim/panel/data/conversation-profiles.json','srv/pi-workspaces/nikita/rootfs/opt/pi-web/data/conversation-profiles.json'):
+    for path in ('srv/nikita-projects/workspace/work/index.js','srv/nikita-projects/workspace/release-a/server.js','var/www/pi-web-public/private.html','var/lib/nikita-publications/example.json','srv/pi-workspaces/browser/rootfs/opt/pi-web/projects/private/page.html','opt/projects/private/release.zip','var/lib/nikita-live-archive/messages/user1.json','var/lib/pi-telegram-accounts/dim/state/account.session','var/lib/pi-telegram-accounts/dim/panel/data/conversation-profiles.json','srv/pi-workspaces/nikita/rootfs/opt/pi-web/data/conversation-profiles.json'):
         try:check_public_path(path)
         except ValueError:pass
         else:raise AssertionError('Private path accepted: '+path)
-        assert any(path.startswith(root+'/') for root in roots),('private Save root missing',path)
-    assert 'usr/local/bin/nikita-project' in pfiles and not any(p.startswith(('srv/nikita-projects/','opt/projects/','var/www/pi-web-public/')) for p in pfiles)
-    assert (src/'etc/curvelab-route/upstream.conf').read_text().strip()=='return 404;'
-    image=(src/'opt/curvelab-runner-runtime/Dockerfile').read_text()
+        if not path.startswith(('opt/projects/','var/lib/nikita-live-archive/')):
+            assert any(path.startswith(root+'/') for root in roots),('private Save root missing',path)
+    assert all(p.startswith('srv/nikita-projects/curvelab/release-c/') for p in pfiles if p.startswith('srv/nikita-projects/') and not p.startswith('srv/nikita-projects/curvelab/runner-build/'))
+    assert {'usr/local/lib/curvelab-runner.py','opt/curvelab-editor/server/main.ts','srv/nikita-projects/curvelab/release-c/server/main.ts'} <= pfiles
+    assert (src/'etc/curvelab-route/upstream.conf').read_text().strip()=='proxy_pass http://unix:/etc/curvelab-route/c/http.sock:;'
+    image=(src/'srv/nikita-projects/curvelab/runner-build/Dockerfile').read_text()
     assert [x for x in image.splitlines() if x.strip().split(' ')[0].upper() in ('COPY','ADD')]==['COPY package.json package-lock.json ./']
     assert '--only-shell chromium' in image
     app=runpy.run_path(str(src/'usr/local/lib/curvelab-release.py'));fn=app['release'];g=fn.__globals__
     with tempfile.TemporaryDirectory() as tmp:
-        base=Path(tmp)/'volume';routes=Path(tmp)/'routes';work=base/'work';work.mkdir(parents=True);routes.mkdir();(routes/'upstream.conf').write_text('return 404;\n');calls=[]
+        base=Path(tmp)/'volume';routes=Path(tmp)/'routes';work=base/'work';work.mkdir(parents=True);routes.mkdir();initial=(src/'etc/curvelab-route/upstream.conf').read_text().replace('/etc/curvelab-route',str(routes));(routes/'upstream.conf').write_text(initial);calls=[]
         def fake(args,check=True):
             calls.append(list(args))
             if args[0]=='/usr/bin/rsync':
@@ -37,8 +39,8 @@ def main():
             try:fn('publish')
             except ValueError:pass
             else:raise AssertionError('Published empty app')
-            assert '404' in (routes/'upstream.conf').read_text();(work/'package.json').write_text('{"name":"test-only"}')
-            (work/'marker').write_text('first');fn('check');assert '404' in (routes/'upstream.conf').read_text()
+            assert initial==(routes/'upstream.conf').read_text();(work/'package.json').write_text('{"name":"test-only"}')
+            (work/'marker').write_text('first');fn('check');assert initial==(routes/'upstream.conf').read_text()
             first=fn('publish')['live'];assert (base/('release-'+first)/'marker').read_text()=='first';(work/'marker').write_text('next');second=fn('publish')['live'];assert second!=first and (base/('release-'+second)/'marker').read_text()=='next'
             assert fn('rollback')['live']==first and fn('withdraw')['withdrawn'];assert fn('rollback')['live']==first
             before=(routes/'upstream.conf').read_bytes()

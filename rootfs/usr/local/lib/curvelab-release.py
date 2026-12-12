@@ -5,11 +5,8 @@ BASE=Path('/srv/nikita-projects/curvelab'); WORK=BASE/'work'; ROUTES=Path('/etc/
 def call(args,check=True):return subprocess.run(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=28,check=check)
 def names(slot):return 'cl-site-'+slot,'cl-ingress-'+slot
 def url(slot):return 'http://127.0.0.1:5080' if slot=='original' else 'http://unix:'+str(ROUTES/slot/'http.sock')+':'
-def directive(slot):
-    return 'return 404;' if slot == 'empty' else 'proxy_pass '+url(slot)+';'
-
 def toggle(slot):
-    file=ROUTES/'upstream.conf';old=file.read_bytes();tmp=ROUTES/'next';tmp.write_text(directive(slot)+'\n');tmp.chmod(0o644);os.replace(tmp,file)
+    file=ROUTES/'upstream.conf';old=file.read_bytes();tmp=ROUTES/'next';tmp.write_text('proxy_pass '+url(slot)+';\n');tmp.chmod(0o644);os.replace(tmp,file)
     try:call(['/usr/sbin/nginx','-t']);call(['/usr/bin/systemctl','reload','nginx'])
     except Exception:file.write_bytes(old);raise
 
@@ -31,7 +28,6 @@ def diagnostic(stderr):
 
 
 def health(slot,expected,*,socket_path=None,site=None,relay=None):
-    if slot == 'empty': return
     unix=[] if slot=='original' else ['--unix-socket',str(socket_path or ROUTES/slot/'http.sock')]
     target='http://127.0.0.1:5080/' if not unix else 'http://localhost/'
     status='no response'; stderr=b''
@@ -53,14 +49,14 @@ def health(slot,expected,*,socket_path=None,site=None,relay=None):
 def copy_work(target):
     if not (WORK/'package.json').is_file():raise ValueError('No package.json in CurveLab working copy')
     call(['/usr/bin/rsync','-rlpog','--safe-links','--no-specials','--no-devices',
-          '--exclude=/.git','--exclude=/data','--exclude=/live-data','--exclude=/.snapshots',
+          '--exclude=/.git','--exclude=/data','--exclude=/live-data','--exclude=.snapshots/',
+          '--exclude=/.lens-before/','--exclude=/.ui-before/','--exclude=/.tidal-before.*/','--exclude=/.night-optics.*/',
           '--exclude=.env*','--exclude=*.session*','--',str(WORK)+'/',str(target)+'/'])
     target.chmod(0o755)
     modules=target/'node_modules'
     if not modules.exists() and not modules.is_symlink():
         modules.symlink_to('/opt/editor-runtime/node_modules',target_is_directory=True)
-    for key in ('data','.snapshots'):
-        (target/key).mkdir()
+    (target/'data').mkdir()
 
 
 def check_candidate():
@@ -77,7 +73,6 @@ def check_candidate():
             call([D,'run','-d','--pull=never','--name',site,'--network=none','--memory=640m','--cpus=1.5',*common,
                   '-v',str(source)+':/project:ro',
                   '--tmpfs=/project/data:uid=1000,gid=1000,mode=0700,size=16m',
-                  '--tmpfs=/project/.snapshots:uid=1000,gid=1000,mode=0700,size=16m',
                   '-e','EDITOR_PASSWORD='+secrets.token_hex(24),'-e','EDITOR_PUBLIC_VIEW=1',
                   '-e','PORT=5080','-e','EDITOR_BASE_PATH=/','-e','HOME=/tmp','-w','/project',IMAGE,
                   'timeout','-k','2s','90s','npm','start'])
@@ -94,11 +89,11 @@ def check_candidate():
 def release(action):
     if not os.path.ismount(BASE):raise ValueError('Project volume not mounted')
     if action=='check':return check_candidate()
-    route=(ROUTES/'upstream.conf').read_text().strip();current=next((s for s in ['empty','original','a','b','c'] if route==directive(s)),None)
+    route=(ROUTES/'upstream.conf').read_text().strip();current=next((s for s in ['original','a','b','c'] if route=='proxy_pass '+url(s)+';'),None)
     if current is None:raise ValueError('Unexpected routing configuration')
-    prev=ROUTES/'previous';previous=prev.read_text().strip() if prev.exists() else ('empty' if current == 'empty' else 'original')
+    prev=ROUTES/'previous';previous=prev.read_text().strip() if prev.exists() else 'original'
     if action=='rollback':
-        if previous not in ('empty','original','a','b','c') or previous==current:raise ValueError('No previous release')
+        if previous not in ('original','a','b','c') or previous==current:raise ValueError('No previous release')
         health(previous,410 if (ROUTES/('withdrawn-'+previous)).exists() else 200);toggle(previous);prev.write_text(current);return {'live':previous,'rolled_back':True}
     slot=next(s for s in ('a','b','c') if s not in (current,previous));site,relay=names(slot);release_dir=BASE/('release-'+slot)
     for name in (relay,site):call([D,'rm','-f',name],False)
@@ -106,12 +101,11 @@ def release(action):
     release_dir.mkdir(mode=0o755)
     if action!='withdraw':copy_work(release_dir)
     shared=BASE/'live-data';shared.mkdir(exist_ok=True)
-    for key in ('data','.snapshots'):
-        p=shared/key;p.mkdir(exist_ok=True);os.chown(p,1000,1000)
+    data=shared/'data';data.mkdir(exist_ok=True);os.chown(data,1000,1000)
     common=['--restart','unless-stopped','--cap-drop','ALL','--security-opt','no-new-privileges','--read-only','--user','1000:1000','--pids-limit','128','--log-opt','max-size=2m','--log-opt','max-file=2','--tmpfs','/tmp:size=64m']
     args=[D,'run','-d','--name',site,'--network','none','--memory','640m','--cpus','1.5',*common]
     if action=='withdraw':args += [IMAGE,'node','-e',"require('node:http').createServer((q,r)=>{r.writeHead(410);r.end('Project offline')}).listen(5080,'127.0.0.1')"]
-    else:args+=['--env-file','/etc/curvelab-editor.env','-e','HOME=/tmp','-w','/project','-v',str(release_dir)+':/project:ro','-v',str(shared/'data')+':/project/data','-v',str(shared/'.snapshots')+':/project/.snapshots',IMAGE,'npm','start']
+    else:args+=['--env-file','/etc/curvelab-editor.env','-e','HOME=/tmp','-w','/project','-v',str(release_dir)+':/project:ro','-v',str(data)+':/project/data',IMAGE,'npm','start']
     try:
         call(args);path=ROUTES/slot;path.mkdir(exist_ok=True);os.chown(path,1000,1000);path.chmod(0o755)
         call([D,'run','-d','--name',relay,'--network','container:'+site,'--memory','128m','--cpus','0.5',*common,'-v',str(path)+':/ingress','-v','/usr/local/lib/curvelab-http-relay.cjs:/relay.cjs:ro',IMAGE,'node','/relay.cjs']);health(slot,410 if action=='withdraw' else 200,site=site,relay=relay)

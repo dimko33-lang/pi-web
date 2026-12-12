@@ -23,6 +23,8 @@ export type ModelInfo = {
   vision?: boolean;
 };
 
+export const PAID_ASTRA = 'openai-key/gpt-6.3-astra';
+
 export const MODELS: ModelInfo[] = [
   /* Premium tier. */
   {
@@ -54,6 +56,18 @@ export const MODELS: ModelInfo[] = [
     label: 'GPT-6 Astra',
     hint: 'Powerful flagship; reserve for tasks that Sol cannot handle',
     tier: 'max', inUsd: 10.00, provider: 'openai', outUsd: 50.00, vision: true
+  },
+  {
+    id: 'openai/gpt-6.3-astra',
+    label: 'GPT-6.3 Astra',
+    hint: 'OpenAI flagship for complex coding, visual design and research',
+    tier: 'max', inUsd: 8.00, provider: 'openai', outUsd: 40.00, vision: true
+  },
+  {
+    id: PAID_ASTRA,
+    label: 'GPT-6.3 Astra Key',
+    hint: 'Paid OpenAI API · native audio',
+    tier: 'max', inUsd: 8.00, provider: 'openai', outUsd: 40.00, vision: true
   },
   {
     id: 'openai/gpt-6.2-astra',
@@ -294,13 +308,15 @@ function compatible(id:string, a:AuthMenu){
   return !id.startsWith('openai/') || a.types.openai!=='oauth' || a.openaiChat.includes(id.slice(7));
 }
 export async function verifyTerminalModel(id:string, forTurn:boolean){
-  const provider=id.split('/')[0];if(!['openai','deepseek'].includes(provider))return;
+  const provider=id.split('/')[0];if(!['openai','openai-key','deepseek'].includes(provider))return;
   const a=await terminalCatalog().catch(()=>{throw Error('Terminal Pi authorization status unavailable.');});
+  if(id===PAID_ASTRA && forTurn && a.types[provider]!=='api_key')throw Error('GPT-6.3 Astra Key: no separate paid OpenAI API key configured. No authorization fallback.');
   if(forTurn && !a.types[provider])throw Error('Not connected: run pi on the server and use /login for '+provider+'.');
   if(!compatible(id,a))throw Error('Not in the local Pi subscription chat catalog: '+id);
 }
 export function availableModels(a:AuthMenu|null):ModelInfo[]{
   return MODELS.filter(m=>enabledModelIds.includes(m.id)&&(!a||compatible(m.id,a))).map(m=>{
+    if(m.id===PAID_ASTRA) return {...m,hint:m.hint+(a?.types['openai-key']==='api_key'?' · key configured':' · key not configured')};
     if(!['openai','deepseek'].includes(m.provider))return m;
     const kind=a?.types[m.provider];const label=!a?'Authorization status unavailable':kind==='oauth'?'Terminal Pi: subscription':kind==='api_key'?'Terminal Pi: API key':'Terminal Pi: not connected';
     return {...m,hint:m.hint+' · '+label};

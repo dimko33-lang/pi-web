@@ -1,0 +1,490 @@
+{
+  "version": 5,
+  "circles": [],
+  "ellipses": [],
+  "corners": [],
+  "curves": [
+    {
+      "id": 4,
+      "p0": [
+        -54,
+        156
+      ],
+      "c1": [
+        -46.3333333,
+        156
+      ],
+      "c2": [
+        -38.6666667,
+        156
+      ],
+      "p3": [
+        -31,
+        156
+      ],
+      "strokeColor": "#5c8287",
+      "strokeWidth": 1,
+      "color": "#5c8287",
+      "selected": false,
+      "detached": true,
+      "_order": 4
+    },
+    {
+      "id": 5,
+      "p0": [
+        31,
+        156
+      ],
+      "c1": [
+        38.6666667,
+        156
+      ],
+      "c2": [
+        46.3333333,
+        156
+      ],
+      "p3": [
+        54,
+        156
+      ],
+      "strokeColor": "#5c8287",
+      "strokeWidth": 1,
+      "color": "#5c8287",
+      "selected": false,
+      "detached": true,
+      "_order": 5
+    },
+    {
+      "id": 6,
+      "p0": [
+        -207,
+        310
+      ],
+      "c1": [
+        -207,
+        347.3333333
+      ],
+      "c2": [
+        -207,
+        384.6666667
+      ],
+      "p3": [
+        -207,
+        422
+      ],
+      "strokeColor": "#a4bdca",
+      "strokeWidth": 2,
+      "color": "#a4bdca",
+      "selected": false,
+      "detached": true,
+      "_order": 6
+    },
+    {
+      "id": 7,
+      "p0": [
+        -207,
+        310
+      ],
+      "c1": [
+        -194,
+        310
+      ],
+      "c2": [
+        -181,
+        310
+      ],
+      "p3": [
+        -168,
+        310
+      ],
+      "strokeColor": "#a4bdca",
+      "strokeWidth": 2,
+      "color": "#a4bdca",
+      "selected": false,
+      "detached": true,
+      "_order": 7
+    },
+    {
+      "id": 8,
+      "p0": [
+        -207,
+        362
+      ],
+      "c1": [
+        -194,
+        362
+      ],
+      "c2": [
+        -181,
+        362
+      ],
+      "p3": [
+        -168,
+        362
+      ],
+      "strokeColor": "#a4bdca",
+      "strokeWidth": 2,
+      "color": "#a4bdca",
+      "selected": false,
+      "detached": true,
+      "_order": 8
+    },
+    {
+      "id": 9,
+      "p0": [
+        -207,
+        422
+      ],
+      "c1": [
+        -194,
+        422
+      ],
+      "c2": [
+        -181,
+        422
+      ],
+      "p3": [
+        -168,
+        422
+      ],
+      "strokeColor": "#a4bdca",
+      "strokeWidth": 2,
+      "color": "#a4bdca",
+      "selected": false,
+      "detached": true,
+      "_order": 9
+    },
+    {
+      "id": 12,
+      "p0": [
+        -100,
+        310
+      ],
+      "c1": [
+        -100,
+        347.3333333
+      ],
+      "c2": [
+        -100,
+        384.6666667
+      ],
+      "p3": [
+        -100,
+        422
+      ],
+      "strokeColor": "#a4bdca",
+      "strokeWidth": 2,
+      "color": "#a4bdca",
+      "selected": false,
+      "detached": true,
+      "_order": 12
+    },
+    {
+      "id": 13,
+      "p0": [
+        -24,
+        310
+      ],
+      "c1": [
+        -24,
+        347.3333333
+      ],
+      "c2": [
+        -24,
+        384.6666667
+      ],
+      "p3": [
+        -24,
+        422
+      ],
+      "strokeColor": "#a4bdca",
+      "strokeWidth": 2,
+      "color": "#a4bdca",
+      "selected": false,
+      "detached": true,
+      "_order": 13
+    },
+    {
+      "id": 15,
+      "p0": [
+        18,
+        310
+      ],
+      "c1": [
+        18,
+        347.3333333
+      ],
+      "c2": [
+        18,
+        384.6666667
+      ],
+      "p3": [
+        18,
+        422
+      ],
+      "strokeColor": "#a4bdca",
+      "strokeWidth": 2,
+      "color": "#a4bdca",
+      "selected": false,
+      "detached": true,
+      "_order": 15
+    },
+    {
+      "id": 16,
+      "p0": [
+        18,
+        310
+      ],
+      "c1": [
+        29.6666667,
+        310
+      ],
+      "c2": [
+        41.3333333,
+        310
+      ],
+      "p3": [
+        53,
+        310
+      ],
+      "strokeColor": "#a4bdca",
+      "strokeWidth": 2,
+      "color": "#a4bdca",
+      "selected": false,
+      "detached": true,
+      "_order": 16
+    },
+    {
+      "id": 17,
+      "p0": [
+        18,
+        368
+      ],
+      "c1": [
+        29.6666667,
+        368
+      ],
+      "c2": [
+        41.3333333,
+        368
+      ],
+      "p3": [
+        53,
+        368
+      ],
+      "strokeColor": "#a4bdca",
+      "strokeWidth": 2,
+      "color": "#a4bdca",
+      "selected": false,
+      "detached": true,
+      "_order": 17
+    },
+    {
+      "id": 19,
+      "p0": [
+        125,
+        422
+      ],
+      "c1": [
+        136,
+        390.3333333
+      ],
+      "c2": [
+        147,
+        358.6666667
+      ],
+      "p3": [
+        158,
+        327
+      ],
+      "strokeColor": "#a4bdca",
+      "strokeWidth": 2,
+      "color": "#a4bdca",
+      "selected": false,
+      "detached": true,
+      "_order": 19
+    },
+    {
+      "id": 20,
+      "p0": [
+        207,
+        422
+      ],
+      "c1": [
+        196,
+        390.3333333
+      ],
+      "c2": [
+        185,
+        358.6666667
+      ],
+      "p3": [
+        174,
+        327
+      ],
+      "strokeColor": "#a4bdca",
+      "strokeWidth": 2,
+      "color": "#a4bdca",
+      "selected": false,
+      "detached": true,
+      "_order": 20
+    },
+    {
+      "id": 22,
+      "p0": [
+        138.8947368,
+        382
+      ],
+      "c1": [
+        156.9649123,
+        382
+      ],
+      "c2": [
+        175.0350877,
+        382
+      ],
+      "p3": [
+        193.1052632,
+        382
+      ],
+      "strokeColor": "#a4bdca",
+      "strokeWidth": 2,
+      "color": "#a4bdca",
+      "selected": false,
+      "detached": true,
+      "_order": 22
+    }
+  ],
+  "formulas": [
+    {
+      "id": 1,
+      "kind": "clothoid",
+      "P0": [
+        -113.7225935,
+        131.0470031
+      ],
+      "theta0": -0.8571540211816716,
+      "kappa0": 0,
+      "kappa1": 0.01713262835291022,
+      "L": 381,
+      "color": "#73bdb6",
+      "selected": false,
+      "detached": true,
+      "_order": 1
+    },
+    {
+      "id": 2,
+      "kind": "clothoid",
+      "P0": [
+        113.7225935,
+        170.9529969
+      ],
+      "theta0": 2.2844386324081216,
+      "kappa0": 0,
+      "kappa1": 0.01713262835291022,
+      "L": 381,
+      "color": "#ce9866",
+      "selected": false,
+      "detached": true,
+      "_order": 2
+    },
+    {
+      "id": 3,
+      "kind": "user",
+      "expr": "156-22*exp(-(x/8.5)^2)",
+      "xMin": -20,
+      "xMax": 20,
+      "color": "#73bdb6",
+      "selected": false,
+      "detached": true,
+      "_order": 3
+    }
+  ],
+  "links": [
+    {
+      "id": 10,
+      "aId": 7,
+      "bId": 8,
+      "aSide": "end",
+      "bSide": "end",
+      "aT": 0,
+      "bT": 0,
+      "mode": "g3",
+      "f0": 2.54,
+      "f1": 2.74,
+      "hidden": false,
+      "color": "#a4bdca",
+      "selected": false
+    },
+    {
+      "id": 11,
+      "aId": 8,
+      "bId": 9,
+      "aSide": "end",
+      "bSide": "end",
+      "aT": 0,
+      "bT": 0,
+      "mode": "g2",
+      "f0": 1.69,
+      "f1": 1.91,
+      "hidden": false,
+      "color": "#a4bdca",
+      "selected": false
+    },
+    {
+      "id": 14,
+      "aId": 12,
+      "bId": 13,
+      "aSide": "end",
+      "bSide": "start",
+      "aT": 0,
+      "bT": 0,
+      "mode": "g3",
+      "f0": 0.73,
+      "f1": 0.73,
+      "hidden": false,
+      "color": "#a4bdca",
+      "selected": false
+    },
+    {
+      "id": 18,
+      "aId": 16,
+      "bId": 17,
+      "aSide": "end",
+      "bSide": "end",
+      "aT": 0,
+      "bT": 0,
+      "mode": "g3",
+      "f0": 2.59,
+      "f1": 2.84,
+      "hidden": false,
+      "color": "#a4bdca",
+      "selected": false
+    },
+    {
+      "id": 21,
+      "aId": 19,
+      "bId": 20,
+      "aSide": "end",
+      "bSide": "end",
+      "aT": 0,
+      "bT": 0,
+      "mode": "g2",
+      "f0": 2.98,
+      "f1": 2.98,
+      "hidden": false,
+      "color": "#a4bdca",
+      "selected": false
+    }
+  ],
+  "mode": "g3",
+  "tension": 1.25,
+  "showHandles": false,
+  "nextOrder": 23,
+  "view": {
+    "x": -235,
+    "y": 1,
+    "w": 470,
+    "h": 449
+  }
+}

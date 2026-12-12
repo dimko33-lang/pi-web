@@ -126,17 +126,22 @@ class BoundRuntime(ar.Runtime):
         other = getattr(getattr(e.message,'reply_to',None),'reply_to_peer_id',None)
         if other and utils.get_peer_id(other)!=peer: return
         profile = profiles.read_profile(key,self.panel)
-        if not profile or profile['replyMode']=='off': return
-        if key=='lightcone' and not ar.lightcone_replies_enabled():return
+        if not profile or profile['replyMode']=='off':
+            ar.trace_voice_gate(e, 'skipped_replies_off' if profile else 'skipped_no_profile')
+            return
         named = False
         if peer>0 and profile['replyMode']!='all':
             mode = profile['replyMode']; text = e.raw_text or ''
             if not await self.lightcone_addressed(e,text,allow_reply=mode!='mentions'):
-                if mode!='addressed':return
+                if mode!='addressed':
+                    ar.trace_voice_gate(e, 'skipped_not_addressed')
+                    return
                 try:names=json.loads((self.panel/'data/addressing.json').read_bytes())['names']
                 except FileNotFoundError:names=[]
                 named=profiles.name_addressed(text,names)
-                if not named:return
+                if not named:
+                    ar.trace_voice_gate(e, 'skipped_not_addressed')
+                    return
         tok, name = self.peer.set(peer), self.named.set(named)
         try:
             if peer<0: await self.handle_channel(e)

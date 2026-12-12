@@ -16,8 +16,8 @@ table inet pi_public_browser {
     }
     chain public_only {
         # Installed resolver addresses, not destinations supplied by a tool call.
-        ip daddr { 208.67.222.222, 77.88.8.8 } udp dport 53 accept
-        ip daddr { 208.67.222.222, 77.88.8.8 } tcp dport 53 accept
+        ip daddr { 8.8.8.8, 8.8.4.4 } udp dport 53 accept
+        ip daddr { 8.8.8.8, 8.8.4.4 } tcp dport 53 accept
         ip daddr @nonpublic4 counter reject
         ip6 daddr @reserved6 counter reject
         ip daddr 0.0.0.0/0 tcp dport { 80, 443 } accept

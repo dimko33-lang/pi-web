@@ -1,4 +1,4 @@
-"""Persistent conversation and one-shot, owner-approved outbox. No network code."""
+"""Operational state and one-shot, owner-approved outbox. No dialogue or network code."""
 import json
 import os
 import re
@@ -8,8 +8,6 @@ import time
 
 # A bound transport never inherits the original owner's authority.
 OWNER_ID = 0 if os.getenv('PI_TG_BOUND_ACCOUNT') else @@OWNER_ID@@
-# Keep one current message plus up to 500 earlier rows for the next model turn.
-HISTORY_ROWS = 501
 
 
 def command(text):
@@ -35,8 +33,6 @@ class State:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript('''
-        CREATE TABLE IF NOT EXISTS history (
-          id INTEGER PRIMARY KEY, role TEXT NOT NULL, text TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS drafts (
           id INTEGER PRIMARY KEY, chat_id INTEGER NOT NULL, title TEXT NOT NULL,
@@ -51,23 +47,6 @@ class State:
         with self.db:
             cur = self.db.execute('INSERT OR IGNORE INTO incoming VALUES (?)', (message_id,))
         return cur.rowcount == 0
-
-    def add(self, role, text):
-        with self.db:
-            # The article tool accepts 30000 characters; retain its complete successful output.
-            limit = 30000 if role == 'assistant_article' else 24000
-            row = self.db.execute('INSERT INTO history(role,text) VALUES (?,?)', (role, text[:limit]))
-            self.db.execute('DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT ?)', (HISTORY_ROWS,))
-        return row.lastrowid
-
-    def history(self):
-        rows = list(reversed(self.db.execute('SELECT role,text FROM history ORDER BY id DESC LIMIT 40').fetchall()))
-        result, size = [], 0
-        for row in reversed(rows):
-            if size + len(row['text']) > 80000:
-                break
-            result.append(dict(row)); size += len(row['text'])
-        return list(reversed(result))
 
     def get(self, key, default=None):
         row = self.db.execute('SELECT value FROM kv WHERE key=?', (key,)).fetchone()

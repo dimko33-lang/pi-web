@@ -28,14 +28,7 @@
       if(a.matches('#back-to-chat,.app-brand')){e.preventDefault();e.stopImmediatePropagation();const target=key==='chat'?lastPanel:'chat';urls[target]??='/profiles?account='+document.documentElement.dataset.original;choose(target,true);return;}
       if(!a.closest('#nika-global')){if((!a.target||a.target==='_self')&&!a.hasAttribute('download')&&/^https?:/.test(a.protocol)&&a.href.split('#')[0]!==w.location.href.split('#')[0])a.target='_top';return;}
       if(a.closest('.nika-actions')){e.preventDefault();e.stopImmediatePropagation();const target=key==='chat'?lastPanel:'chat';urls[target]??='/profiles?account='+document.documentElement.dataset.original;choose(target,true);}
-      else {
-        a.target='_top';
-        // Only an ordinary same-tab jump from the matching settings page can return via Back.
-        const profile=new URL(location.href).searchParams.get('chat');
-        if(key.startsWith('profiles:') && profile && a.origin==='https://@@SITE_HOST@@' && a.pathname==='/nikita/'+profile+'/' && a.search==='?resume=1'){
-          a.referrerPolicy='origin';a.hash='panel-return';
-        }
-      }
+      else a.target='_top';
     },true);
     // A modified click on a native link still uses its original URL in a new tab.
     f.dataset.ready='1';if(wanted===key&&gate())reveal();

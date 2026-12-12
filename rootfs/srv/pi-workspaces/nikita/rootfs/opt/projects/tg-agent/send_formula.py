@@ -26,7 +26,7 @@ from typing_client import TelegramClient
 from telethon import functions, types
 from telethon.sessions import StringSession
 
-# отдельная сессия-клон (строкой, без sqlite-файла): демон держит account.session,
+# отдельная сессия-клон (строкой, без sqlite-файла): демон держит dim.session,
 # второй процесс на том же файле ловил бы database is locked
 from config import API_ID, API_HASH
 

@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import pwd
+import re
 import socket
 import subprocess
 import struct
@@ -22,7 +23,8 @@ import aiohttp
 from PIL import Image, ImageEnhance, ImageOps
 
 STATE = Path('/var/lib/nikita-image')
-AUTH = STATE / 'auth.json'
+AUTH_FILES = {'plus': STATE / 'auth.json', 'pro': STATE / 'auth.pro.json'}
+OWNER_AUTH_SOCKET = '/run/pi-owner-auth.sock'
 SOCKET = Path('/run/nikita-image/worker.sock')
 IMAGE_URL = 'https://chatgpt.com/backend-api/codex/images/generations'
 EDIT_URL = 'https://chatgpt.com/backend-api/codex/images/edits'
@@ -32,6 +34,7 @@ REQUEST_LIMIT = 7_000_000
 TOKEN_URL = 'https://auth.openai.com/oauth/token'
 CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann'
 RAW_LIMIT = 32 * 1024 * 1024
+ERROR_BODY_LIMIT = 16 * 1024
 PHOTO_LIMIT = 9 * 1024 * 1024
 Image.MAX_IMAGE_PIXELS = 20_000_000
 log = logging.getLogger('nikita-image')
@@ -39,6 +42,173 @@ log = logging.getLogger('nikita-image')
 
 class ImageError(Exception):
     """Sanitized error suitable for returning over private IPC."""
+
+
+# Error fields are untrusted: even an identifier can contain an account ID or prompt.
+# Only public categories and known diagnostic templates cross the journal/IPC boundary.
+ERROR_REASONS = {
+    'content_policy_violation': 'The request was blocked by the image safety policy.',
+    'moderation_blocked': 'The request was blocked by image moderation.',
+    'image_content_policy_violation': 'The request was blocked by the image safety policy.',
+    'policy_violation': 'The request was blocked by the OpenAI policy.',
+    'safety_violation': 'The request was blocked by the image safety policy.',
+    'image_generation_user_error': 'OpenAI reported a problem with the image request.',
+    'invalid_request_error': 'OpenAI reported an invalid image request.',
+    'invalid_value': 'OpenAI reported an invalid parameter value.',
+    'unsupported_value': 'OpenAI does not support the parameter value.',
+    'invalid_parameter': 'OpenAI reported an invalid parameter.',
+    'unsupported_parameter': 'OpenAI does not support the parameter.',
+    'unknown_parameter': 'OpenAI did not recognize the parameter.',
+    'missing_required_parameter': 'OpenAI reported a missing required parameter.',
+    'literal_error': 'OpenAI rejected a value outside the allowed values.',
+    'value_error': 'OpenAI reported a validation error.',
+    'invalid_prompt': 'OpenAI reported an invalid image prompt.',
+    'invalid_image': 'OpenAI reported an invalid input image.',
+    'invalid_image_format': 'OpenAI does not accept the input image format.',
+    'invalid_image_size': 'OpenAI does not accept the image size.',
+    'image_parse_error': 'OpenAI could not decode the input image.',
+    'image_too_large': 'The input image exceeds the OpenAI size limit.',
+    'request_too_large': 'The request exceeds the OpenAI size limit.',
+    'model_not_found': 'The requested model was not found or is inaccessible to this account.',
+    'model_not_supported': 'OpenAI does not support this model for the operation.',
+    'unsupported_model': 'OpenAI does not support this model for the operation.',
+    'organization_verification_required': 'OpenAI requires organization verification for this operation.',
+    'insufficient_quota': 'OpenAI reported insufficient quota.',
+    'usage_limit_reached': 'The OpenAI usage limit has been reached.',
+    'rate_limit_exceeded': 'The OpenAI rate limit has been exceeded.',
+    'authentication_error': 'OpenAI rejected the account authentication.',
+    'invalid_api_key': 'OpenAI rejected the credential.',
+    'permission_error': 'OpenAI denied permission for the operation.',
+    'permission_denied': 'OpenAI denied permission for the operation.',
+    'access_denied': 'OpenAI denied access to the operation.',
+    'account_deactivated': 'OpenAI reported that the account is deactivated.',
+    'server_error': 'OpenAI reported a server error.',
+    'internal_server_error': 'OpenAI reported an internal server error.',
+    'service_unavailable': 'The OpenAI image service is unavailable.',
+}
+ERROR_PARAMS = frozenset(('model', 'quality', 'size', 'background', 'complexity', 'prompt',
+                          'image', 'images', 'image_url', 'input_fidelity', 'output_format', 'n'))
+SAFE_ERROR_SENTENCES = (
+    'Your request was rejected as a result of our safety system.',
+    'Your request was rejected by the safety system.',
+    'Request rejected by moderation.',
+    'The request was blocked by the content policy.',
+    "You've reached the daily limit for image generation.",
+    'Invalid image quality.', 'Unsupported image quality.',
+    'Invalid image size.', 'Unsupported image size.',
+    'Invalid image format.', 'Unsupported image format.',
+    'Invalid input image.', 'The input image is too large.',
+    'Invalid request.', 'Bad Request', 'Unauthorized', 'Forbidden', 'Too Many Requests',
+    'Internal Server Error', 'Service Unavailable',
+)
+# Preserve useful validation text about public settings, not the server's arbitrary values.
+_IMAGE_SETTING = r"(?:quality|size|background|complexity|model)"
+_IMAGE_VALUE = r"(?:auto|low|medium|high|xhigh|max|opaque|transparent|gpt-image-2(?:\.6-(?:sunburst|flare))?|1024x1024|1024x1536|1536x1024)"
+_QUOTED_SETTING = rf"(?:'{_IMAGE_SETTING}'|\"{_IMAGE_SETTING}\")"
+_QUOTED_VALUE = rf"(?:'{_IMAGE_VALUE}'|\"{_IMAGE_VALUE}\")"
+_CHOICE_LIST = rf"{_QUOTED_VALUE}(?:(?:, (?:and |or )?| (?:and|or) ){_QUOTED_VALUE}){{0,8}}"
+SAFE_VALIDATION = re.compile(
+    rf"(?:Invalid value(?: for {_QUOTED_SETTING})?: {_QUOTED_VALUE}\. Supported values are: {_CHOICE_LIST}\.?"
+    rf"|Unsupported value: {_QUOTED_VALUE} is not supported with the {_QUOTED_VALUE} model\."
+    rf"(?: Only the default \({_QUOTED_VALUE}\) value is supported\.)?"
+    rf"|Input should be {_CHOICE_LIST}\.?"
+    rf"|Invalid (?:value for )?{_QUOTED_SETTING}\.?"
+    rf"|Unsupported parameter: {_QUOTED_SETTING}\.?"
+    rf"|Invalid {_IMAGE_SETTING}: {_QUOTED_VALUE}\.?"
+    rf"|{_QUOTED_SETTING} must be (?:one of: )?{_CHOICE_LIST}\.?)",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+def public_label(value, allowed):
+    if value is None or value == '':
+        return None
+    if isinstance(value, str) and value in allowed:
+        return value
+    return '[redacted]'
+
+
+def public_message(value):
+    if not isinstance(value, str) or not value:
+        return None
+    text = ' '.join(value.split())
+    for sentence in SAFE_ERROR_SENTENCES:
+        if text.casefold() == sentence.casefold() or (
+                sentence.endswith('.') and text.casefold().startswith(sentence.casefold() + ' ')):
+            return sentence
+    if len(text) <= 300 and SAFE_VALIDATION.fullmatch(text):
+        return text
+    return None
+
+
+class ProviderImageError(ImageError):
+    """Only public diagnostics from a generation/edit response; no raw body or headers."""
+
+    def __init__(self, status, code, error_type, param, description, body_state):
+        self.status, self.code, self.error_type, self.param = status, code, error_type, param
+        self.description, self.body_state = description, body_state
+        fields = [f'HTTP {status}']
+        for name, value in (('code', code), ('type', error_type), ('param', param)):
+            if value and value != '[redacted]':
+                fields.append(f'{name}={value}')
+        reason = description or ERROR_REASONS.get(code) or ERROR_REASONS.get(error_type)
+        if not reason:
+            reason = {401: 'OpenAI rejected the account authentication.',
+                      403: 'OpenAI denied access to the image operation.',
+                      429: 'OpenAI rate-limited the image request.'}.get(status)
+        super().__init__('OpenAI image request failed (' + '; '.join(fields) + '): ' + (
+            reason or 'No shareable error details were returned.'))
+
+
+def provider_image_error(status, payload, body_state):
+    entry = payload
+    for _ in range(2):
+        if not isinstance(entry, dict):
+            break
+        if isinstance(entry.get('error'), str):
+            error = entry['error']
+            entry = {**entry, 'code': entry.get('code') or (error if error in ERROR_REASONS else None),
+                     'message': entry.get('message') or error}
+            break
+        nested = entry.get('error', entry.get('detail'))
+        if nested is None:
+            break
+        entry = nested
+    if isinstance(entry, list) and len(entry) == 1:
+        entry = entry[0]
+    if isinstance(entry, str):
+        entry = {'message': entry}
+    if not isinstance(entry, dict):
+        entry = {}
+    code = public_label(entry.get('code'), ERROR_REASONS)
+    error_type = public_label(entry.get('type'), ERROR_REASONS)
+    param = entry.get('param')
+    location = entry.get('loc')
+    if param is None and isinstance(location, list) and len(location) == 2 and location[0] == 'body':
+        param = location[1]
+    param = public_label(param, ERROR_PARAMS)
+    message = entry.get('message', entry.get('msg'))
+    description = public_message(message)
+    if body_state == 'json':
+        body_state = 'sanitized' if description else 'withheld' if message else 'no_description'
+    return ProviderImageError(status, code, error_type, param, description, body_state)
+
+
+async def read_image_error(response):
+    body = bytearray()
+    try:
+        async with asyncio.timeout(2):
+            async for chunk in response.content.iter_chunked(4096):
+                if len(body) + len(chunk) > ERROR_BODY_LIMIT:
+                    return provider_image_error(response.status, None, 'oversized')
+                body.extend(chunk)
+    except (aiohttp.ClientError, TimeoutError):
+        return provider_image_error(response.status, None, 'unreadable')
+    try:
+        payload = json.loads(body)
+    except (ValueError, RecursionError):
+        return provider_image_error(response.status, None, 'non_json' if body else 'empty')
+    return provider_image_error(response.status, payload, 'json')
 
 
 def input_image(encoded):
@@ -63,15 +233,39 @@ def input_image(encoded):
 
 def quota_policy(data):
     if not isinstance(data, dict):
-        return data, None, False
+        return data, None, False, None
     data = dict(data)
     policy = data.pop('quota', {})
-    threshold = policy.get('threshold_percent') if isinstance(policy, dict) else None
-    if (not isinstance(policy, dict) or set(policy) - {'threshold_percent', 'confirmed'}
-            or (threshold is not None and (type(threshold) is not int or not 0 <= threshold <= 100))
-            or type(policy.get('confirmed', False)) is not bool):
+    if not isinstance(policy, dict) or set(policy) - {'threshold_percent', 'confirmed', 'expected_account'}:
         raise ImageError('Invalid quota policy')
-    return data, threshold, policy.get('confirmed', False)
+    threshold = policy.get('threshold_percent')
+    confirmed = policy.get('confirmed', False)
+    expected = policy.get('expected_account')
+    if ((threshold is not None and (type(threshold) is not int or not 0 <= threshold <= 100))
+            or type(confirmed) is not bool
+            or (confirmed and expected not in ('plus', 'pro')) or (not confirmed and expected is not None)):
+        raise ImageError('Invalid quota policy')
+    return data, threshold, confirmed, expected
+
+
+async def active_account():
+    async def lookup():
+        reader, writer = await asyncio.open_unix_connection(OWNER_AUTH_SOCKET, limit=256)
+        try:
+            writer.write(b'image-slot\n')
+            await writer.drain()
+            writer.write_eof()
+            result = json.loads(await reader.readline())
+            if not isinstance(result, dict) or set(result) != {'account'} or result['account'] not in ('plus', 'pro'):
+                raise ValueError('Invalid selector response')
+            return result['account']
+        finally:
+            writer.close()
+            await writer.wait_closed()
+    try:
+        return await asyncio.wait_for(lookup(), 5)
+    except (OSError, ValueError, TimeoutError) as exc:
+        raise ImageError('Active OpenAI account unavailable; no image was generated') from exc
 
 
 def usage_snapshot(data):
@@ -152,7 +346,7 @@ def photo_result(data):
 
 
 class Generator:
-    def __init__(self, auth_file=AUTH):
+    def __init__(self, auth_file=None):
         self.auth_file = auth_file
         self.lock = asyncio.Lock()
         self.refresh_task = None
@@ -161,7 +355,9 @@ class Generator:
         async with session.post(url, json=payload, headers=headers, allow_redirects=False,
                                 timeout=aiohttp.ClientTimeout(total=timeout)) as response:
             if response.status != 200:
-                # Provider errors can contain credentials or prompt text; return only categories.
+                if url in (IMAGE_URL, EDIT_URL):
+                    raise await read_image_error(response)
+                # Do not read, log or return the OAuth endpoint's error body.
                 if response.status in (401, 403):
                     raise ImageError('Image account authorization failed; the owner must reconnect ChatGPT')
                 if response.status == 429:
@@ -174,10 +370,15 @@ class Generator:
                 chunks.extend(chunk)
                 if len(chunks) > RAW_LIMIT:
                     raise ImageError('Image response exceeds the size limit')
-            return json.loads(chunks)
+            data = json.loads(chunks)
+            if (url in (IMAGE_URL, EDIT_URL) and isinstance(data, dict) and not data.get('data')
+                    and isinstance(data.get('error'), (dict, str)) and data['error']):
+                raise provider_image_error(response.status, data, 'json')
+            return data
 
-    async def credentials(self, session, force_refresh=False):
-        saved = json.loads(self.auth_file.read_text())
+    async def credentials(self, session, force_refresh=False, *, auth_file=None):
+        auth_file = auth_file or self.auth_file
+        saved = json.loads(auth_file.read_text())
         if saved.get('auth_mode') != 'chatgpt' or saved.get('OPENAI_API_KEY'):
             raise ImageError('Only the configured ChatGPT subscription login is permitted')
         tokens = saved['tokens']
@@ -199,14 +400,14 @@ class Generator:
             updated_tokens = {**tokens, **{key: renewed[key] for key in ('access_token', 'refresh_token', 'id_token')
                                         if isinstance(renewed.get(key), str) and renewed[key]}}
             saved = {**saved, 'tokens': updated_tokens, 'last_refresh': datetime.now(timezone.utc).isoformat()}
-            temporary = self.auth_file.with_name('auth-' + uuid.uuid4().hex + '.tmp')
+            temporary = auth_file.with_name('auth-' + uuid.uuid4().hex + '.tmp')
             try:
                 descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(descriptor, 'w') as output:
                     json.dump(saved, output)
                     output.flush()
                     os.fsync(output.fileno())
-                os.replace(temporary, self.auth_file)
+                os.replace(temporary, auth_file)
             finally:
                 temporary.unlink(missing_ok=True)
             tokens = updated_tokens
@@ -232,21 +433,21 @@ class Generator:
             pass
         return usage_snapshot(None)
 
-    async def usage(self):
+    async def usage(self, account=None):
         try:
-            async with self.session() as (session, headers):
-                return await self.read_usage(session, headers)
+            async with self.session(usage_account=account) as (session, headers, account):
+                return {**await self.read_usage(session, headers), 'account': account}
         except (ImageError, OSError, aiohttp.ClientError, ValueError, KeyError, TimeoutError):
             return usage_snapshot(None)
 
-    async def process_request(self, request, threshold=None, confirmed=False):
+    async def process_request(self, request, threshold=None, confirmed=False, expected_account=None):
         image = input_image(request['image_base64'])
         if request['operation'] == 'edit':
             image.thumbnail((4096, 4096))
             output = io.BytesIO()
             image.save(output, format='JPEG', quality=97)
             return await self.generate(request['prompt'], base64.b64encode(output.getvalue()).decode(),
-                                       threshold=threshold, confirmed=confirmed)
+                                       threshold=threshold, confirmed=confirmed, expected_account=expected_account)
         # Deterministic color correction: no provider, no credentials, no geometry edits.
         image = ImageEnhance.Color(image).enhance(request.get('saturation', 1))
         image = ImageEnhance.Contrast(image).enhance(request.get('contrast', 1))
@@ -264,17 +465,27 @@ class Generator:
         return photo_result({'data': [{'b64_json': base64.b64encode(output.getvalue()).decode()}]})
 
     @asynccontextmanager
-    async def session(self):
+    async def session(self, expected_account=None, *, usage_account=None):
         try:
             await asyncio.wait_for(self.lock.acquire(), 30)
         except TimeoutError as exc:
             raise ImageError('Image generator is busy; try a new request later') from exc
         try:
+            # Pin the account and its refresh destination for the whole operation, not per HTTP call.
+            if usage_account is not None and usage_account not in AUTH_FILES:
+                raise ImageError('Invalid quota account')
+            slot = (usage_account or await active_account()) if self.auth_file is None else None
+            if expected_account is not None and slot != expected_account:
+                raise ImageError('OpenAI account changed; request the image again')
+            path = AUTH_FILES[slot] if slot is not None else self.auth_file
+            if slot is not None and not path.is_file():
+                raise ImageError('The active OpenAI account has no Codex image login; ask the owner to connect it')
             async with aiohttp.ClientSession(trust_env=False) as session:
                 # A cancellation must not interrupt refresh after the server rotates its token.
-                self.refresh_task = asyncio.create_task(self.credentials(session))
+                credential = self.credentials(session, auth_file=path) if slot is not None else self.credentials(session)
+                self.refresh_task = asyncio.create_task(credential)
                 try:
-                    access, account = await asyncio.shield(self.refresh_task)
+                    access, provider_account_id = await asyncio.shield(self.refresh_task)
                 except asyncio.CancelledError:
                     await self.refresh_task
                     raise
@@ -282,27 +493,27 @@ class Generator:
                     self.refresh_task = None
                 headers = {'Authorization': 'Bearer ' + access, 'Content-Type': 'application/json',
                            'originator': 'codex_cli_rs', 'User-Agent': 'nikita-image/1.0'}
-                if account:
-                    headers['ChatGPT-Account-Id'] = account
-                yield session, headers
+                if provider_account_id:
+                    headers['ChatGPT-Account-Id'] = provider_account_id
+                yield session, headers, slot
         finally:
             self.lock.release()
 
-    async def generate(self, prompt, image_base64=None, *, threshold=None, confirmed=False):
-        async with self.session() as (session, headers):
+    async def generate(self, prompt, image_base64=None, *, threshold=None, confirmed=False, expected_account=None):
+        async with self.session(expected_account) as (session, headers, account):
             # Same account, same lock, immediately before the only paid operation.
-            usage = await self.read_usage(session, headers)
+            usage = {**await self.read_usage(session, headers), 'account': account}
             if threshold is not None and not confirmed and (
                     not usage['available'] or any(w['remaining_percent'] <= threshold for w in usage['windows'])):
                 return {'ok': False, 'confirmation_required': True, 'usage': usage}
             headers['x-codex-image-turn-id'] = str(uuid.uuid4())
             payload = {'model': 'gpt-image-2', 'prompt': prompt,
-                       'background': 'opaque', 'quality': 'auto', 'size': 'auto'}
+                       'background': 'opaque', 'quality': 'high', 'size': 'auto'}
             if image_base64 is not None:
                 payload['images'] = [{'image_url': 'data:image/jpeg;base64,' + image_base64}]
             data = await self.read_json(session, EDIT_URL if image_base64 is not None else IMAGE_URL,
                                         payload, headers, 180)
-            return photo_result(data)
+            return {**photo_result(data), 'account': account}
 
 
 GENERATOR = Generator()
@@ -315,23 +526,32 @@ async def handle(reader, writer):
     try:
         peer = writer.get_extra_info('socket').getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
         _, uid, _ = struct.unpack('3i', peer)
-        if uid != 0 and pwd.getpwuid(uid).pw_name not in ('pi-nikita','pi-tg-dim'):
+        peer_user = pwd.getpwuid(uid).pw_name
+        if uid != 0 and peer_user not in ('pi-nikita', 'pi-tg-dim'):
             raise ImageError('Not authorized')
         line = await asyncio.wait_for(reader.readline(), 5)
         if len(line) > REQUEST_LIMIT:
             raise ImageError('Image request is too large')
-        data, threshold, confirmed = quota_policy(json.loads(line))
-        status_only = data == {'operation': 'usage'}
+        body = json.loads(line)
+        status_only = isinstance(body, dict) and body.get('operation') == 'usage'
         if status_only:
-            task = asyncio.create_task(GENERATOR.usage())
+            account = body.get('account')
+            if set(body) != {'operation'}:
+                if set(body) != {'operation', 'account'} or account not in ('plus', 'pro'):
+                    raise ImageError('Invalid quota account')
+                if uid != 0 and peer_user != 'pi-nikita':
+                    raise ImageError('Not authorized to inspect another account')
+            task = asyncio.create_task(GENERATOR.usage(account))
         else:
+            data, threshold, confirmed, expected_account = quota_policy(body)
             request = validate_request(data)
             signature = request if isinstance(request, str) else json.dumps(request, sort_keys=True)
             log.info('Image job started id=%s operation=%s description_sha256=%s', job,
                      request.get('operation') if isinstance(request, dict) else 'generate',
                      hashlib.sha256(signature.encode()).hexdigest())
-            task = asyncio.create_task(GENERATOR.process_request(request, threshold, confirmed) if isinstance(request, dict)
-                                       else GENERATOR.generate(request, threshold=threshold, confirmed=confirmed))
+            task = asyncio.create_task(GENERATOR.process_request(request, threshold, confirmed, expected_account)
+                                       if isinstance(request, dict) else GENERATOR.generate(request, threshold=threshold,
+                                           confirmed=confirmed, expected_account=expected_account))
         disconnected = asyncio.create_task(reader.read(1))
         done, _ = await asyncio.wait((task, disconnected), return_when=asyncio.FIRST_COMPLETED)
         if disconnected in done:
@@ -342,12 +562,18 @@ async def handle(reader, writer):
         elif result.get('confirmation_required'):
             log.info('Image job paused id=%s reason=quota_confirmation', job)
         else:
-            log.info('Image job completed id=%s width=%s height=%s sha256=%s seconds=%.2f',
-                     job, result['width'], result['height'], result['sha256'], time.monotonic() - started)
+            log.info('Image job completed id=%s account=%s width=%s height=%s sha256=%s seconds=%.2f',
+                     job, result.get('account'), result['width'], result['height'], result['sha256'], time.monotonic() - started)
     except asyncio.CancelledError:
         log.info('Image job cancelled id=%s', job)
         writer.close()
         return
+    except ProviderImageError as exc:
+        result = {'ok': False, 'error': str(exc)}
+        log.warning('Image job failed id=%s http_status=%d provider_code=%s provider_type=%s '
+                    'provider_param=%s body_state=%s provider_description=%s', job, exc.status,
+                    exc.code or '-', exc.error_type or '-', exc.param or '-', exc.body_state,
+                    json.dumps(exc.description) if exc.description else '-')
     except ImageError as exc:
         result = {'ok': False, 'error': str(exc)}
         log.warning('Image job failed id=%s reason=%s', job, str(exc))

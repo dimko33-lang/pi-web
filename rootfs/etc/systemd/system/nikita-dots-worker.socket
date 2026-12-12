@@ -1,0 +1,14 @@
+[Unit]
+Description=Private Nikita exchange broker socket
+
+[Socket]
+ListenStream=/run/nikita-dots-worker.sock
+Service=nikita-dots-pilot.service
+SocketUser=pi-nikita
+SocketGroup=pi-nikita
+SocketMode=0600
+FileDescriptorName=nikita-worker
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

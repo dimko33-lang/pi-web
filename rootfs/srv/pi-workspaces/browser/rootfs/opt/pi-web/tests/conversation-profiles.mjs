@@ -15,7 +15,7 @@ try {
   fs.symlinkSync(path.join(source, 'node_modules'), path.join(app, 'node_modules'));
   for (const name of ['data', 'sessions', 'home']) fs.mkdirSync(path.join(app, name));
   const baseline = { character: 'GLOBAL_CHARACTER', customPrompt: 'GLOBAL_CUSTOM', memory: true, systemPrompt: true,
-    memoryEpoch: 'global-epoch', memoryResetAt: 0, memoryLimit: 200, tailPiwep: 'GLOBAL_TAIL', lightconeReplies: true, debriReplies: true };
+    memoryEpoch: 'global-epoch', memoryResetAt: 0, memoryLimit: 200, tailPiwep: 'GLOBAL_TAIL' };
   fs.writeFileSync(path.join(app, 'data/settings.json'), JSON.stringify(baseline));
   const baseSource = path.join(temp, 'base-system.txt');
   fs.writeFileSync(baseSource, 'FIXTURE_BASE_SYSTEM');
@@ -23,7 +23,7 @@ try {
   const registry = [
     { id: 'piwep', label: 'Pi Web', chatId: -@@PROJECT_PEER@@, kind: 'group', tailKey: 'tailPiwep' },
     { id: 'curvelab', label: 'CurveLab', chatId: -@@LAB_PEER@@, kind: 'group', tailKey: '' },
-    { id: 'lightcone', label: 'LightCone', chatId: -@@LC_PEER@@, kind: 'group', tailKey: 'tailLightcone', backgroundLimit: 200, enabledKey: 'lightconeReplies' },
+    { id: 'lightcone', label: 'LightCone', chatId: -@@LC_PEER@@, kind: 'group', tailKey: 'tailLightcone', backgroundLimit: 200 },
     { id: 'debri', label: 'Debri', chatId: -@@DEBRI_CHANNEL@@, chatIds: [-@@DEBRI_CHANNEL@@, -@@DEBRI_PEER@@], kind: 'group', tailKey: 'tailDebri' },
     { id: 'owner_dm', label: 'My DM', chatId: 1, kind: 'private', tailKey: 'tailDirect' },
     { id: 'guest_dm', label: 'Other DMs', chatId: null, kind: 'private_default', tailKey: 'tailDirect' }
@@ -62,6 +62,7 @@ try {
   assert.equal(data.profiles.length, 6);
   assert.equal(data.profiles[2].settings.backgroundLimit, 200);
   assert.equal(data.profiles[2].settings.replyMode, 'addressed');
+  assert.ok(data.profiles.every(item => !Object.hasOwn(item, 'notice')));
   assert.equal(data.profiles[4].settings.backgroundLimit, 0);
   assert.equal(data.profiles[5].settings.replyMode, 'all');
   assert.equal(fs.existsSync(path.join(app, 'data/conversation-profiles.json')), false);

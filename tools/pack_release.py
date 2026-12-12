@@ -6,28 +6,27 @@ from prepare import REPO, verify
 from install_config import VERSION
 
 TOP='pi-web-v'+VERSION
-EXTRA=('LICENSE README.md HISTORY.md deployment/source.json deployment/reference-defaults.json deployment/bindings.json deployment/binaries.json deployment/platform.json deployment/dependencies.json deployment/ownership.json tools/prepare.py tools/content_boundary.py tools/test_projects.py tools/test_web_read.py tools/test_pi_runtime.py tools/check.py tools/panel-smoke.py tools/install_config.py tools/ubuntu_install.py tools/prepare_room.py tools/apt_wait.py tools/test_installer.py tools/test_notes.py tools/test_checked_core.py tools/pack_release.py tools/check_release_preface.py docs/reference-install.md docs/ubuntu-install.md docs/checked-core.md docs/reference-review.md docs/licenses/README.md docs/licenses/dompurify.txt docs/licenses/inter-OFL.txt docs/licenses/katex-MIT.txt docs/licenses/katex-fonts-OFL.txt docs/licenses/marked.txt docs/licenses/pi-MIT.txt docs/licenses/plotly-MIT.txt').split()
+EXTRA=('LICENSE README.md HISTORY.md deployment/source.json deployment/reference-defaults.json deployment/bindings.json deployment/binaries.json deployment/platform.json deployment/dependencies.json deployment/ownership.json tools/prepare.py tools/content_boundary.py tools/test_projects.py tools/test_web_read.py tools/test_pi_runtime.py tools/check.py tools/panel-smoke.py tools/install_config.py tools/ubuntu_install.py tools/apt_wait.py tools/test_installer.py tools/test_notes.py tools/pack_release.py tools/check_release_preface.py docs/reference-install.md docs/ubuntu-install.md docs/reference-review.md docs/licenses/README.md docs/licenses/dompurify.txt docs/licenses/inter-OFL.txt docs/licenses/katex-MIT.txt docs/licenses/katex-fonts-OFL.txt docs/licenses/marked.txt docs/licenses/pi-MIT.txt docs/licenses/plotly-MIT.txt').split()
 
-# Recovery sources are shipped separately from the fresh-install rootfs. The
-# live selector, sealed pair, credentials, decisions and receipts are private.
-CHECKED_CORE = (
-    'etc/systemd/system-generators/nikita-checked',
-    'etc/systemd/system/nikita-checked-boot.service',
-    'etc/systemd/system/nikita-restart.path',
-    *(f'etc/systemd/system/{unit}.d/98-nikita-checked.conf' for unit in (
-        'curvelab-runner@.service', 'nikita-restart.service', 'pi-nikita.service', 'tg-agent.service')),
-    *('var/lib/nikita-checked/'+name for name in (
-        'boot_select.py', 'bridge_probe.py', 'checked_restart_entry.py', 'layout.py',
-        'portal.py', 'projection.py', 'site_update.py', 'boot-guard.conf', 'updater.conf',
-        'nikita-restart.path', 'nikita-checked-boot.service', 'candidate/usr/local/lib/pi-tools/checked_versions.py')),
-)
-
-def selected(manifest):return sorted(['rootfs/'+n for n in manifest['files']]+EXTRA+['deployment/checked-core/'+n for n in CHECKED_CORE])
+def selected(manifest):return sorted(['rootfs/'+n for n in manifest['files']]+EXTRA)
 
 def pack(dest):
     manifest,_=verify()
-    if not all(e['label'] for e in json.loads((REPO/'deployment/reference-defaults.json').read_bytes())['catalog']):
-        raise ValueError('Publication hold: unresolved private label in the reference catalog')
+    defaults=json.loads((REPO/'deployment/reference-defaults.json').read_bytes())
+    if defaults['browserSystem'] or any(defaults['roleFiles'].values()):raise ValueError('Private instructions in defaults')
+    web=defaults['browserSettings']
+    records=[web['compatibility'],web['profiles']['web']]
+    for key,count in (('nikita',11),('dim',10)):
+        account=defaults['accounts'][key];catalog=account['catalog']
+        if len(catalog)!=count or set(account['profiles'])!={e['id'] for e in catalog} or len(account['profiles'])!=count:
+            raise ValueError('Profile catalog mismatch')
+        if not all(e['label'] and not e.get('chatId') and not e.get('chatIds') for e in catalog):
+            raise ValueError('Missing label or a live peer in the reference catalog')
+        records.extend([account['settings'],*account['profiles'].values()])
+    for record in records:
+        for k,value in record.items():
+            if value and (k in {'basePrompt','character','customPrompt','nikitaCharacter','nikitaRules','root','publicNotes','memoryResetAt','memoryEpoch'} or k.startswith('tail') and not k.endswith('On')):
+                raise ValueError('Private state in reference settings: '+k)
     with dest.open('xb') as raw,gzip.GzipFile(filename='',mode='wb',fileobj=raw,mtime=0) as gz,tarfile.open(fileobj=gz,mode='w|',format=tarfile.PAX_FORMAT) as out:
         for name in selected(manifest):
             f=REPO/name

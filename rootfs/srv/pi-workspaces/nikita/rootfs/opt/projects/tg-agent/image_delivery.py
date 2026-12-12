@@ -54,14 +54,29 @@ def threshold_for(runtime):
     return runtime.state(runtime.bot.OWNER_ID).get(QUOTA_KEY)
 
 
-async def read_quota(runtime):
+async def quota_snapshot(account=None):
+    request = {'operation': 'usage'}
+    if account is not None:
+        request['account'] = account
     try:
-        response = await image_rpc({'operation': 'usage'}, 12)
-        if response.get('ok') is True:
-            return {**response['usage'], 'threshold_percent': threshold_for(runtime)}
-    except (ValueError, KeyError, OSError, TimeoutError):
+        response = await image_rpc(request, 24 if account is not None else 12)
+        if isinstance(response, dict) and response.get('ok') is True:
+            usage = response.get('usage')
+            if isinstance(usage, dict) and (account is None or usage.get('account') == account):
+                return usage
+    except (ValueError, OSError, TimeoutError):
         pass
-    return {'available': False, 'scope': 'shared_codex', 'windows': [], 'threshold_percent': threshold_for(runtime)}
+    return {'available': False, 'scope': 'shared_codex', 'windows': [],
+            **({'account': account} if account is not None else {})}
+
+
+async def read_quota(runtime, *, both=False):
+    if both:
+        plus, pro = await asyncio.gather(quota_snapshot('plus'), quota_snapshot('pro'))
+        result = {'scope': 'shared_codex', 'accounts': {'plus': plus, 'pro': pro}}
+    else:
+        result = await quota_snapshot()
+    return {**result, 'threshold_percent': threshold_for(runtime)}
 
 
 def quota_command(state, event):
@@ -114,8 +129,11 @@ async def confirm_image(runtime, event, profile):
         if claimed:
             try:
                 await deliver_image(runtime, ctx, request, prompt, request_photo, operation, threshold_for(runtime), confirmed=True)
-            except Exception:
-                await runtime.client.send_message(event.chat_id, 'Не удалось подтвердить доставку картинки. Автоматически не повторяю.', reply_to=event.id)
+            except Exception as exc:
+                text = ('Аккаунт OpenAI переключился. Попроси сгенерировать изображение заново.'
+                        if isinstance(exc, ValueError) and str(exc) == 'OpenAI account changed; request the image again'
+                        else 'Не удалось подтвердить доставку картинки. Автоматически не повторяю.')
+                await runtime.client.send_message(event.chat_id, text, reply_to=event.id)
     return True
 
 
@@ -124,6 +142,9 @@ async def ask_image_confirmation(runtime, ctx, request, prompt, operation, usage
     sender = ctx.get('actor_id') if ctx.get('channel') else chat
     if type(sender) is not int or sender <= 0:
         raise ValueError('Quota confirmation requires an identifiable Telegram sender; no image was generated')
+    account = usage.get('account')
+    if account not in ('plus', 'pro'):
+        raise ValueError('Quota confirmation requires an active OpenAI account; no image was generated')
     if usage['available']:
         windows = '; '.join(f"{w['remaining_percent']}% (сброс " +
             (datetime.fromtimestamp(w['resets_at'], timezone.utc).strftime('%d.%m %H:%M UTC') if w['resets_at'] is not None else 'не указан') + ')'
@@ -145,6 +166,7 @@ async def ask_image_confirmation(runtime, ctx, request, prompt, operation, usage
     # Hold the exact validated request for confirmation, never a new model-issued command.
     saved = {k: ctx[k] for k in ('uid', 'channel', 'image_target')}
     saved['image_cancel'] = asyncio.Event()
+    saved['image_quota_account'] = account
     pending[(chat, sent.id)] = (now + 300, sender, saved, request, prompt, operation)
     return {'sent': False, 'confirmation_required': True}
 
@@ -240,8 +262,10 @@ async def deliver_image(runtime, ctx, request, prompt, generator, operation, thr
     state = runtime.state(ctx['uid'])
     data = request
     if operation != 'adjust' and (threshold is not None or confirmed):
-        data = {**(request if isinstance(request, dict) else {'prompt': request}),
-                'quota': {'threshold_percent': threshold, 'confirmed': confirmed}}
+        quota = {'threshold_percent': threshold, 'confirmed': confirmed}
+        if confirmed:
+            quota['expected_account'] = ctx.get('image_quota_account')
+        data = {**(request if isinstance(request, dict) else {'prompt': request}), 'quota': quota}
     task = asyncio.create_task(generator(data))
     stopping = asyncio.create_task(cancelled.wait())
     phase = 'generating'
@@ -280,11 +304,6 @@ async def deliver_image(runtime, ctx, request, prompt, generator, operation, thr
         result = {'sent': True, 'chat_id': chat, 'message_id': sent.id,
                   'width': metadata['width'], 'height': metadata['height']}
         ctx['image_sent'] = result
-        # A factual record, not a new instruction or a fabricated vision description.
-        try:
-            state.add('assistant', '[Generated image delivered in reply to message ' + str(source) + '. Description: ' + prompt + ']')
-        except Exception:
-            log.exception('Image delivered but dialogue record failed chat=%s source_id=%s sent_id=%s', chat, source, sent.id)
         log.info('Generated image delivered chat=%s source_id=%s sent_id=%s sha256=%s', chat, source, sent.id, metadata['sha256'])
         return result
     except asyncio.CancelledError:

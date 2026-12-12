@@ -1,0 +1,217 @@
+#!/var/lib/pi-telegram-accounts/dim/state/venv/bin/python -IB
+"""Enroll only a fresh local Telegram session; never start a worker or send a message."""
+import argparse
+import asyncio
+import fcntl
+import getpass
+import json
+import logging
+import os
+import pwd
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+INSTANCE = Path('/etc/pi-web-instance')
+APP = INSTANCE / 'telegram-client.json'
+EXPECTED = INSTANCE / 'telegram-enroll-expected.json'
+REGISTRY = INSTANCE / 'telegram-accounts.json'
+UNITS = ('tg-agent.service', 'pi-telegram@dim.service', 'pi-telegram@nikita.service')
+TARGETS = {
+    'dim': ('pi-tg-dim', Path('/var/lib/pi-telegram-accounts/dim/state'), 'account.session'),
+    'nikita': ('pi-nikita', Path('/opt/tg-agent'), 'dim.session'),
+}
+QR = '/opt/node22/lib/node_modules/npm/node_modules/qrcode-terminal'
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def status_path(path):
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+
+
+def read_root_json(path, private=False):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as f:
+        s = os.fstat(f.fileno())
+        require(stat.S_ISREG(s.st_mode) and s.st_uid == 0 and not s.st_mode & (0o077 if private else 0o022)
+                and s.st_size <= 65536, 'Unexpected Telegram settings file permissions.')
+        return json.load(f)
+
+
+def put_json(path, obj, mode):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        p = Path(f.name)
+        try:
+            os.fchmod(f.fileno(), mode)
+            f.write((json.dumps(obj, separators=(',', ':')) + '\n').encode())
+            f.flush()
+            os.fsync(f.fileno())
+            os.link(p, path)  # Atomic, and never replaces an established credential or identity.
+        finally:
+            p.unlink(missing_ok=True)
+
+
+def workers_off():
+    for unit in UNITS:
+        p = subprocess.run(['/usr/bin/systemctl', 'is-enabled', unit], capture_output=True, timeout=5)
+        require(p.stdout.strip() == b'masked', 'Telegram workers must stay masked during enrollment.')
+        p = subprocess.run(['/usr/bin/systemctl', 'is-active', '--quiet', unit], timeout=5)
+        require(p.returncode == 3, 'Telegram worker is not known to be inactive.')
+
+
+def read_paths():
+    accounts = read_root_json(REGISTRY)
+    expected = read_root_json(EXPECTED, private=True)
+    require(set(expected) == set(TARGETS) and all(type(v) is int and v > 0 for v in expected.values())
+            and len(set(expected.values())) == 2, 'Invalid expected identities.')
+    out = {}
+    for key, (user, configured, filename) in TARGETS.items():
+        peers = [a for a in accounts if a['key'] == key]
+        dest = configured.resolve(strict=True)
+        ident = INSTANCE / (key + '-identity.json')
+        require(len(peers) == 1 and peers[0]['user'] == user and Path(peers[0]['state']) == configured
+                and Path(peers[0]['identity']) == ident and dest.is_dir()
+                and peers[0]['original'] is (key == 'nikita'), 'Telegram account registry does not match installation.')
+        out[key] = (dest / filename, ident, pwd.getpwnam(user), expected[key])
+    return out
+
+
+def already_enrolled(target, identity, user, expected):
+    s = status_path(target)
+    if s is None and status_path(identity) is None:
+        require(all(status_path(Path(str(target) + ext)) is None for ext in ('-wal','-shm','-journal')),
+                'Unexpected SQLite sidecar; no files changed.')
+        return False
+    require(s is not None and stat.S_ISREG(s.st_mode) and s.st_size > 0 and s.st_uid == user.pw_uid
+            and s.st_gid == user.pw_gid and not s.st_mode & 0o077
+            and read_root_json(identity) == {'account_id': expected},
+            'Existing session or identity needs manual inspection; nothing overwritten.')
+    return True
+
+
+def app_input():
+    if status_path(APP) is not None:
+        obj = read_root_json(APP, private=True)
+    else:
+        print('Use your Telegram application credentials from https://my.telegram.org/apps. Enter the hash here, not in chat.')
+        obj = {'api_id': int(input('Telegram API ID: ').strip()),
+               'api_hash': getpass.getpass('Telegram API hash: ').strip()}
+    require(type(obj['api_id']) is int and 0 < obj['api_id'] < 2**31 and
+            bool(re.fullmatch(r'[0-9a-f]{32}', obj['api_hash'])), 'Invalid Telegram application ID or hash format.')
+    return obj
+
+
+async def qr_login(session, api, key, expected):
+    from telethon import TelegramClient, errors
+    sys.path.insert(0, '/usr/local/lib/pi-telegram')
+    from account_ipc import verify_session
+
+    logger = logging.getLogger('telegram-enroll')
+    logger.setLevel(logging.CRITICAL + 1)
+    client = TelegramClient(str(session), api['api_id'], api['api_hash'], timeout=8,
+                            connection_retries=0, request_retries=0, auto_reconnect=False,
+                            catch_up=False, flood_sleep_threshold=0, device_model='Nikita server',
+                            base_logger=logger)
+    client.session.save_entities = False
+    try:
+        await asyncio.wait_for(client.connect(), 16)
+        for _ in range(8):
+            qr = await asyncio.wait_for(client.qr_login(), 16)
+            waiter = asyncio.create_task(qr.wait())
+            try:
+                await asyncio.sleep(0)
+                print(f'\033[2J\033[H{key.upper()}: Telegram > Settings > Devices > Link Desktop Device', flush=True)
+                subprocess.run(['/opt/node22/bin/node', '-e',
+                                'require(process.argv[1]).generate(require("fs").readFileSync(0,"utf8"),{small:true})', QR],
+                               input=qr.url, text=True, timeout=5, check=True)
+                await waiter
+            except asyncio.TimeoutError:
+                continue
+            except errors.SessionPasswordNeededError:
+                password = getpass.getpass(f'{key.upper()} Telegram two-step password: ')
+                await asyncio.wait_for(client.sign_in(password=password), 16)
+            finally:
+                if not waiter.done():
+                    waiter.cancel()
+                    await asyncio.gather(waiter, return_exceptions=True)
+            try:
+                await asyncio.wait_for(verify_session(client, expected), 16)
+            except ValueError:
+                await asyncio.wait_for(client.log_out(), 12)  # Revoke the new, wrong-account login only.
+                raise ValueError('Wrong Telegram account. The new login was cancelled; no session was installed.') from None
+            return
+        raise ValueError('QR expired; no session was installed.')
+    finally:
+        await client.disconnect()
+
+
+def enroll(key, paths, api):
+    target, ident, user, expected = paths[key]
+    if already_enrolled(*paths[key]):
+        print(f'{key}: a separate session is already installed; left untouched.')
+        return
+    with tempfile.TemporaryDirectory(prefix='.telegram-enroll-', dir=target.parent) as tmp:
+        stage = Path(tmp) / 'new.session'
+        asyncio.run(qr_login(stage, api, key, expected))
+        workers_off()
+        require(not already_enrolled(*paths[key]), 'An enrollment appeared during login; no files replaced.')
+        require(stage.is_file() and all(not Path(str(stage) + x).exists() for x in ('-wal','-shm','-journal')),
+                'The new database was not closed cleanly.')
+        if status_path(APP) is None:
+            put_json(APP, api, 0o600)
+        require(read_root_json(APP, private=True) == api, 'Application credentials changed during login.')
+        os.chown(stage, user.pw_uid, user.pw_gid)
+        stage.chmod(0o600)
+        os.link(stage, target)
+        try:
+            put_json(ident, {'account_id': expected}, 0o644)
+        except BaseException:
+            target.unlink()
+            raise
+    print(f'{key}: account checked and fresh session installed. Worker still masked.', flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('account', nargs='?', default='both', choices=['dim', 'nikita', 'both'])
+    p.add_argument('--status', action='store_true')
+    opt = p.parse_args()
+    require(os.geteuid() == 0, 'Run on the new server as root.')
+    workers_off()
+    paths = read_paths()
+    chosen = tuple(TARGETS) if opt.account == 'both' else (opt.account,)
+    print('Telegram workers: masked, inactive.')
+    if opt.status:
+        print('Application credentials:', 'installed' if status_path(APP) else 'not installed')
+        for k in chosen:
+            print(k + ':', 'separate session installed' if already_enrolled(*paths[k]) else 'waiting for enrollment')
+        return
+    require(sys.stdin.isatty() and sys.stdout.isatty(), 'Use a private interactive SSH terminal (ssh -t).')
+    os.umask(0o077)
+    with os.fdopen(os.open('/run/nikita-telegram-enroll.lock', os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600), 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if all(already_enrolled(*paths[k]) for k in chosen):
+            print('Selected accounts already have separate sessions; nothing changed.')
+            return
+        api = app_input()
+        for k in chosen:
+            enroll(k, paths, api)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (Exception, KeyboardInterrupt) as e:
+        # Don't reveal arbitrary provider errors, paths with QR tokens, or input values.
+        print('Enrollment stopped:', type(e).__name__, file=sys.stderr)
+        sys.exit(1)

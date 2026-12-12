@@ -2176,7 +2176,7 @@ function makeResizable(el, minW, minH, onDone, anchorBottomLeft = false) {
   }
 
   let waitingForSettings = false;
-  async function sendChat() {
+  async function sendChat(uploadId) {
     if (!chatInput || chatInput.disabled || waitingForSettings || resettingChat || document.body.dataset.sending === '1') return;
     const t = chatInput.value.trim();
     if (!t) return;
@@ -2229,6 +2229,7 @@ function makeResizable(el, minW, minH, onDone, anchorBottomLeft = false) {
         credentials: 'same-origin',
         body: JSON.stringify({
           message: t,
+          ...(typeof uploadId === 'string' ? {uploadId} : {}),
           // The server reads active instructions; do not send cached or paused text.
           memory: agentMemory,
           // The server owns execution privileges; tools are always enabled.
@@ -2643,7 +2644,7 @@ function makeResizable(el, minW, minH, onDone, anchorBottomLeft = false) {
         if (!r.ok) throw new Error(result.error || 'Upload failed.');
         chatInput.value = (chatInput.value ? chatInput.value + '\n' : '') +
           'File: ' + result.name + '\n' + result.url + '\nLocal file: ' + result.localPath;
-        sendChat();
+        sendChat(result.id);
       } catch (e) {
         window.PiWebNotice.show(e.message || 'Could not attach the file.');
       } finally {

@@ -1,0 +1,33 @@
+[Unit]
+Description=Nikita / Dots MCP channel
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+Group=www-data
+UMask=0077
+Environment=PILOT_ORIGIN=https://@@PANEL_HOST@@
+Environment=NODE_ENV=production
+WorkingDirectory=/opt/nikita-dots-pilot/channel
+ExecStart=/usr/local/bin/node /opt/nikita-dots-pilot/channel/start-room.mjs
+RuntimeDirectory=nikita-dots-pilot
+RuntimeDirectoryMode=0750
+StateDirectory=nikita-dots-pilot
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=3s
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+InaccessiblePaths=-/srv/pi-workspaces -/var/lib/nikita-live-archive -/var/lib/nikita-salon-history
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+MemoryMax=192M
+TasksMax=32
+LimitNOFILE=512
+
+[Install]
+WantedBy=multi-user.target

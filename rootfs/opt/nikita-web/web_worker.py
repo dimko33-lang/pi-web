@@ -154,7 +154,8 @@ def public_url(url):
 
 def search(query):
     from ddgs import DDGS
-    results = DDGS(timeout=15).text(query, backend='bing,yahoo', max_results=6)
+    # This pinned DDGS build does not provide Bing. Keep verified independent fallbacks.
+    results = DDGS(timeout=15).text(query, backend='brave,duckduckgo,yahoo', max_results=6)
     items = []
     for item in results[:6]:
         items.append({'title': str(item.get('title', ''))[:500],
@@ -162,7 +163,7 @@ def search(query):
                       'snippet': str(item.get('body', ''))[:1500]})
     if not items:
         raise ValueError('Search returned no results; try a different query')
-    return {'tool': 'web_search', 'query': query, 'engine': 'DDGS (Bing/Yahoo)', 'results': items,
+    return {'tool': 'web_search', 'query': query, 'engine': 'DDGS (Brave/DuckDuckGo/Yahoo)', 'results': items,
             'notice': 'Search snippets are not verification. Open sources before making factual claims.'}
 
 

@@ -2,7 +2,7 @@
 import json, os, pwd, socket, sys
 
 def main(op):
-    if op not in ('openai','deepseek','catalog','openrouter','moonshotai'): raise ValueError()
+    if op not in ('openai','openai-key','deepseek','catalog','openrouter','moonshotai'): raise ValueError()
     if os.geteuid()==0:  # Explicit panel root mode still connects as the browser UID.
         u=pwd.getpwnam('pi-browser');os.setgroups([]);os.setgid(u.pw_gid);os.setuid(u.pw_uid)
     with socket.socket(socket.AF_UNIX) as s:

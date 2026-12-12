@@ -35,7 +35,8 @@ export async function createFilesRouter({ directory, publicDirectory, maxBytes =
     const full = path.join(folder, meta.storedName);
     const stat = await fs.lstat(full);
     if (!stat.isFile()) throw new Error('File not found');
-    return { id, name: meta.name, size: stat.size, createdAt: meta.createdAt, url: '/files/download/' + id, localPath: full };
+    const mime = typeof meta.mime === 'string' ? meta.mime : undefined;
+    return { id, name: meta.name, mime, size: stat.size, createdAt: meta.createdAt, url: '/files/download/' + id, localPath: full };
   }
   router.get('/', (_req, res) => res.sendFile(path.join(publicDirectory, 'files.html')));
   router.get('/api/list', async (_req, res) => {
@@ -68,7 +69,8 @@ export async function createFilesRouter({ directory, publicDirectory, maxBytes =
         await fs.mkdir(folder, { mode: 0o700 });
         await fs.rename(uploaded.path, path.join(folder, storedName));
         await fs.chmod(path.join(folder, storedName), 0o600);
-        await fs.writeFile(path.join(folder, 'metadata.json'), JSON.stringify({ name, storedName, createdAt: new Date().toISOString() }), { mode: 0o600 });
+        const mime = /^video\/[a-z0-9][a-z0-9.+-]{0,80}$/i.test(uploaded.mimetype) ? uploaded.mimetype.toLowerCase() : undefined;
+        await fs.writeFile(path.join(folder, 'metadata.json'), JSON.stringify({ name, storedName, mime, createdAt: new Date().toISOString() }), { mode: 0o600 });
         res.status(201).json(await entry(id));
       } catch {
         await fs.rm(uploaded.path, { force: true }).catch(() => {});
@@ -94,5 +96,5 @@ export async function createFilesRouter({ directory, publicDirectory, maxBytes =
       res.json({ ok: true });
     } catch { res.status(404).json({ error: 'File not found.' }); }
   });
-  return router;
+  return Object.assign(router, { entry });
 }

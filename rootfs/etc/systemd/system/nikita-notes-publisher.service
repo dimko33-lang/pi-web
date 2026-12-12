@@ -1,6 +1,5 @@
 [Unit]
-Description=Local Git publisher for the instance diary
-ConditionPathExists=/etc/nikita-notes-publisher/target.json
+Description=Local Git publisher for the existing Nikita diary branch
 Requires=nikita-notes-publisher.socket
 After=nikita-notes-publisher.socket network-online.target
 Wants=network-online.target
@@ -14,8 +13,7 @@ StateDirectory=nikita-notes-publisher
 StateDirectoryMode=0700
 LoadCredential=git-key:/etc/nikita-notes-publisher/git-key
 LoadCredential=github.known_hosts:/etc/nikita-notes-publisher/github.known_hosts
-LoadCredential=target.json:/etc/nikita-notes-publisher/target.json
-ExecStart=/usr/bin/python3 -IB /usr/local/lib/nikita-notes-publisher/notes_publisher.py /var/lib/nikita-notes-publisher --systemd --target ${CREDENTIALS_DIRECTORY}/target.json --ssh-key ${CREDENTIALS_DIRECTORY}/git-key --known-hosts ${CREDENTIALS_DIRECTORY}/github.known_hosts
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/nikita-notes-publisher/notes_publisher.py /var/lib/nikita-notes-publisher --systemd --ssh-key ${CREDENTIALS_DIRECTORY}/git-key --known-hosts ${CREDENTIALS_DIRECTORY}/github.known_hosts
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=15s

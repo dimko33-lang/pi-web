@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import tempfile
-from content_boundary import check_public_path
+from content_boundary import check_public_path, check_notes, PANEL
 
 REPO = Path(__file__).resolve().parents[1]
 PAYLOAD = REPO / 'rootfs'
@@ -34,7 +34,11 @@ def verify():
         if f.is_file(): actual.add(f.relative_to(PAYLOAD).as_posix())
     if actual != set(manifest['files']): raise ValueError('Unexpected/missing payload file')
     links={'opt/tg-agent':'/srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent','usr/local/bin/node':'/opt/node22/bin/node','usr/local/bin/pi-openai':'/usr/local/lib/pi-owner-auth/pi-openai.mjs'}
-    for site in ('instance-site-reader','panel-instance-site-acme','pi-web-public','curvelab-editor','arri-film','restore-acme'):
+    for tool in ('npm','npx'):links['usr/local/bin/'+tool]='/opt/node22/bin/'+tool
+    links['usr/local/bin/pi']='/opt/pi-web-runtime/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js'
+    for root in (PANEL,'srv/pi-workspaces/nikita/rootfs/opt/pi-web/','usr/local/lib/pi-telegram/metadata/'):
+        links[root+'models.json']='/etc/pi-web-instance/model-catalog.json'
+    for site in ('dimko33-reader','panel-dimko33-acme','pi-web-public','curvelab-editor','nikita-local'):
         links['etc/nginx/sites-enabled/'+site]='../sites-available/'+site
     if manifest['links']!=links:raise ValueError('Unexpected deployment link')
     seen = set()
@@ -42,17 +46,20 @@ def verify():
         check_public_path(name)
         data = (PAYLOAD/name).read_bytes()
         if digest(data) != item['sha256']: raise ValueError('Source mismatch: '+name)
+        if name=='etc/pi-web-speech/@@INSTANCE@@/enabled' and data.strip().lower() not in (b'gacrux',b'enabled'):
+            raise ValueError('Invalid speech switch')
         seen.update(TOKEN.findall(name)); seen.update(t.decode() for t in re.findall(rb'@@([A-Z][A-Z_0-9]*)@@',data))
-    if seen != set(schema): raise ValueError('Binding inventory mismatch')
+    check_notes(PAYLOAD, actual)
+    if seen != set(schema): raise ValueError('Binding inventory mismatch: '+str(seen ^ set(schema)))
     if set(acl['files']) != actual | set(manifest['links']): raise ValueError('Ownership inventory mismatch')
     return manifest, schema
 
 def bindings(schema, values):
-    expected = {k for k,v in schema.items() if v not in ('derived','venv-instance')}
+    expected = {k for k,v in schema.items() if v not in ('derived','venv-instance','host-regex')}
     if set(values) != expected: raise ValueError('Missing/unexpected keys: '+', '.join(sorted(set(values)^expected)))
     v = dict(values)
     for k,t in schema.items():
-        if t in ('derived','venv-instance'):continue
+        if t in ('derived','venv-instance','host-regex'):continue
         x = v[k]
         if t=='integer' and x is None:
             v[k]='0'  # Internal no-peer sentinel for the reference's numeric constants, never a Telegram binding.
@@ -78,6 +85,7 @@ def bindings(schema, values):
             if not re.fullmatch('100[1-9][0-9]+',peer):raise ValueError('Expected a channel peer for '+k)
             v[k]=peer[3:]
         if t=='venv-instance':v[k]=digest(VENV.encode())[:12]
+        if t=='host-regex':v[k]=v['PANEL_HOST'].replace('.',r'\.')
     return v
 
 def stage(manifest, values, target):

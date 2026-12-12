@@ -1,0 +1,93 @@
+map "$d33_reader_scope:$upstream_http_x_note_public" $d33_response_robots {
+    default "noindex, nofollow, noarchive";
+    ~:1$ "";
+    "landing:" "";
+    "card_image:" "";
+}
+map "$n33_owner:$arg_p" $n33_owner_catalog {
+    default 0;
+    "1:" 1;
+}
+map "$host:$arg_p" $n33_panel_legacy_id {
+    default 0;
+    "~^@@PANEL_PATTERN@@:[0-9a-f]{24}$" 1;
+}
+map $d33_reader_scope $d33_response_cache {
+    landing "no-cache";
+    card_image "public, max-age=604800, immutable";
+    default $n33_cache;
+}
+# A versioned URL either serves that exact bootstrap or fails closed.
+map $arg_v $d33_singularity_asset {
+    "" install-singularity.sh;
+    ~^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ install-singularity-$arg_v.sh;
+    default "";
+}
+map $d33_reader_scope $d33_response_csp {
+    default "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'";
+    landing "default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-jsw0SlJ3xTrNcn9/nCuXu+Y4EQEyCboRbgoEadBM6fo='; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+}
+server {
+    listen 80;
+    listen [::]:80;
+    server_name @@SITE_HOST@@ @@SITE_WWW@@;
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/dimko33-acme;
+        try_files $uri =404;
+    }
+    location / { return 301 https://@@SITE_HOST@@$request_uri; }
+}
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name @@SITE_WWW@@;
+    ssl_certificate /etc/letsencrypt/live/nikita-production/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/nikita-production/privkey.pem;
+    return 301 https://@@SITE_HOST@@$request_uri;
+}
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name @@SITE_HOST@@;
+    if ($uri = /pi) { return 302 https://@@PUBLIC_HOST@@/; }
+    if ($uri = /pi/) { return 302 https://@@PUBLIC_HOST@@/; }
+    ssl_certificate /etc/letsencrypt/live/nikita-production/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/nikita-production/privkey.pem;
+    add_header X-Robots-Tag $d33_response_robots always;
+    location = /nikita/_enter { access_log off; proxy_pass_request_headers off; proxy_pass_request_body off; proxy_set_header Content-Length ""; proxy_pass http://unix:/run/nikita-reader-door.sock:/consume; }
+    location = /robots.txt {
+        default_type text/plain;
+        alias /var/www/pi-web-card/robots.txt;
+    }
+    autoindex off;
+    server_tokens off;
+    access_log /var/log/nginx/dimko33-reader.access.log combined if=$n33_loggable;
+    error_log /var/log/nginx/dimko33-reader.error.log;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    add_header X-Frame-Options DENY always;
+    add_header Content-Security-Policy $d33_response_csp always;
+    add_header Cache-Control $d33_response_cache always;
+    gzip on;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_vary on;
+    gzip_types application/json application/javascript text/javascript text/css;
+    include /etc/nginx/snippets/nikita-public-site.conf;
+    location = /install { return 302 https://raw.githubusercontent.com/dimko33-lang/pi-web/1b4140dd33f848fba38f2dde202f7d2cf58dda60/docs/install.sh; }
+    location = /install-singularity {
+        if ($d33_singularity_asset = "") { return 404; }
+        default_type text/plain;
+        alias /var/www/pi-web-card/$d33_singularity_asset;
+    }
+
+    location = / {
+        root /var/www/pi-web-card;
+        try_files /home.html =404;
+    }
+    location = /pi-web-card-v2.png { alias /var/www/pi-web-card/pi-web-card-v2.png; }
+    location = /pi-web-install-graphite.png { alias /var/www/pi-web-card/pi-web-install-graphite.png; }
+    location = /pi-web-curl-graphite-v4.png { alias /var/www/pi-web-card/pi-web-curl-graphite-v4.png; }
+    location = /pi-web-card-c83fed50.png { alias /var/www/pi-web-card/pi-web-card-c83fed50.png; }
+    location / { return 404; }
+}

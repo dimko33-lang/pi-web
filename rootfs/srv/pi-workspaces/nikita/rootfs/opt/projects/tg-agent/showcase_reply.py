@@ -41,30 +41,14 @@ async def plain_limit(client):
     return 4096
 
 
-async def deliver_showcase(client, peer, source, text, *, force_article=False, notes=None):
-    """Return one reply ID. notes prepares a verified link without sending anything to Telegram."""
+async def deliver_showcase(client, peer, source, text, *, force_article=False):
+    """Return one reply ID, keeping delivery entirely in Telegram."""
     if type(peer) is not int or peer >= 0 or type(source) is not int or source <= 0:
         raise ValueError('A source-bound group reply is required')
     if not isinstance(text, str) or not text.strip():
         raise ValueError('An empty showcase reply cannot be sent')
 
-    async def note_link():
-        try:
-            link_text = await notes(peer, source, text)
-            if not isinstance(link_text, str) or not link_text.strip():
-                raise ValueError('No verified article link')
-        except Exception as exc:
-            log.warning('Showcase note unavailable (%s); retaining the full answer', type(exc).__name__)
-            return None
-        # Separate preparation from delivery: a missing receipt is not permission to send twice.
-        return sent_id(await client.send_message(peer, link_text, reply_to=source, parse_mode=None, link_preview=False))
-
     visual = bool(VISUAL.search(text))
-    if visual and notes:
-        mid = await note_link()
-        if mid is not None:
-            return mid
-
     math = _math_markdown(text)
     if not force_article and not visual and math is None:
         # Measure rendered text: Markdown delimiters/URLs are not visible message characters.
@@ -90,11 +74,7 @@ async def deliver_showcase(client, peer, source, text, *, force_article=False, n
         if not format_refusal(exc, ARTICLE_REJECTED):
             raise
         log.info('Telegram rejected the showcase article format/size: %s (%s)', type(exc).__name__, exc.message)
-    if notes and not visual:
-        mid = await note_link()
-        if mid is not None:
-            return mid
-    # Without a verified Notes publisher, keep the answer in this chat. No private index URL.
+    # Keep a rejected native article in this chat as a complete Markdown file.
     document = io.BytesIO(text.encode('utf-8'))
     document.name = 'reply.md'
     return sent_id(await client.send_file(peer, document, reply_to=source, force_document=True))

@@ -6,6 +6,7 @@ import time
 
 from group_photos import GroupPhotos, photo_key
 from rich_replies import message_text
+from voice_history import voice_history_text
 from telethon import utils
 
 log = logging.getLogger(__name__)
@@ -121,8 +122,8 @@ def _clip(text):
     raw=text.encode('utf-8');return text if len(raw)<=ROW_BYTES else raw[:ROW_BYTES-3].decode('utf-8','ignore')+'…'
 
 
-def _row(m, role, peer, include_photos):
-    text = message_text(m).strip()
+def _row(db, m, role, peer, include_photos):
+    text = voice_history_text(db, peer, m, message_text(m).strip())
     photo = include_photos and photo_key(m) is not None
     if not text and not photo: return None
     row={'id':m.id,'role':role,'sender_id':m.sender_id,'text':_clip(text)}
@@ -132,7 +133,7 @@ def _row(m, role, peer, include_photos):
     return row
 
 
-def _verified(edges, bodies, peer, me, before, since, include_photos):
+def _verified(db, edges, bodies, peer, me, before, since, include_photos):
     rows={}
     for actor,source,sent in edges:
         q,a=bodies.get(source),bodies.get(sent)
@@ -140,7 +141,7 @@ def _verified(edges, bodies, peer, me, before, since, include_photos):
                 and not q.out and q.sender_id==actor and _own(a,me) and _parent(a,peer)==q.id): continue
         for m,role in ((q,'user'),(a,'assistant')):
             if m.id not in rows:
-                row=_row(m,role,peer,include_photos)
+                row=_row(db,m,role,peer,include_photos)
                 if row: rows[m.id]=row
     return sorted(rows.values(),key=lambda r:r['id'],reverse=True)
 
@@ -176,14 +177,14 @@ async def group_context(client, db, peer, actor, before, quote, profile, *, phot
                     bodies.update((m.id,m) for m in messages if _visible(m,peer,before,since))
             try: await asyncio.wait_for(hydrate(),18)
             except Exception as exc: log.info('Participant message batch unavailable (%s)',type(exc).__name__)
-            personal=_verified(p,bodies,peer,me,before,since,include_photos);group=_verified(g,bodies,peer,me,before,since,include_photos)
+            personal=_verified(db,p,bodies,peer,me,before,since,include_photos);group=_verified(db,g,bodies,peer,me,before,since,include_photos)
     except Exception as exc:
         log.warning('Dialogue lookup unavailable (%s); no unverified history used',type(exc).__name__)
     if bn:
         try:
             messages=await asyncio.wait_for(client.get_messages(peer,max_id=before,limit=bn),12)
             for m in sorted((m for m in messages if _visible(m,peer,before,since)),key=lambda m:m.id,reverse=True)[:bn]:
-                row=_row(m,'assistant' if m.out else 'user',peer,include_photos)
+                row=_row(db,m,'assistant' if m.out else 'user',peer,include_photos)
                 if row: ambient.append(row)
         except Exception as exc:
             log.warning('Group background unavailable (%s)',type(exc).__name__)

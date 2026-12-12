@@ -1,7 +1,6 @@
 """Private diary state and a path-scoped Git publisher. No shell or checkout."""
 import base64
 import fcntl
-import hashlib
 import json
 import os
 import re
@@ -12,6 +11,7 @@ from pathlib import Path
 
 BRANCH = 'refs/heads/notes/nikita'
 PREFIX = 'notes/nikita/'
+REMOTE = 'https://github.com/dimko33-lang/pi-web.git'
 STATE = Path('/var/lib/nikita-notes')
 CONFIG = Path('/etc/pi-web-instance/nikita-notes')
 NAME = r'[a-z0-9][a-z0-9-]{0,62}'
@@ -30,31 +30,18 @@ def need(ok, message):
     if not ok:
         raise NotesError(message)
 
-def target(path):
-    """The operator chooses one GitHub repository and one diary namespace."""
-    data = json.loads(path.read_bytes())
-    need(type(data) is dict and set(data)=={'repository','branch','prefix'}, 'Invalid diary target.')
-    repo, branch, prefix = (data[key] for key in ('repository','branch','prefix'))
-    valid = lambda pattern, value: type(value) is str and re.fullmatch(pattern, value) is not None
-    need(valid(r'[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}', repo) and not repo.endswith('.git')
-         and valid('notes/'+NAME, branch) and valid('notes/'+NAME+'/', prefix), 'Invalid diary target.')
-    return repo, 'refs/heads/'+branch, prefix
-
-def target_id(repository, branch, prefix):
-    return hashlib.sha256(json.dumps([repository,branch,prefix],separators=(',',':')).encode()).hexdigest()
-
-def valid_path(path, prefix=PREFIX):
-    if path in (prefix+'.gitkeep', prefix+'README.md'):
+def valid_path(path):
+    if path in (PREFIX+'.gitkeep', PREFIX+'README.md'):
         return True
-    return re.fullmatch(re.escape(prefix) + NAME + r'/(?:README\.md|' + ASSET + ')', path) is not None
+    return re.fullmatch(PREFIX + NAME + r'/(?:README\.md|' + ASSET + ')', path) is not None
 
 class GitNotes:
-    def __init__(self, path, *, remote, branch=BRANCH, prefix=PREFIX):
-        self.path, self.remote, self.branch, self.prefix = path, remote, branch, prefix
+    def __init__(self, path, *, remote=REMOTE):
+        self.path, self.remote = path, remote
         self.env = {'PATH':'/usr/bin:/bin', 'HOME':'/nonexistent', 'GIT_CONFIG_NOSYSTEM':'1',
                     'GIT_CONFIG_GLOBAL':'/dev/null', 'GIT_TERMINAL_PROMPT':'0', 'LANG':'C.UTF-8',
-                    'GIT_AUTHOR_NAME':'Pi Web Notes', 'GIT_AUTHOR_EMAIL':'pi-web-notes@users.noreply.github.com',
-                    'GIT_COMMITTER_NAME':'Pi Web Notes', 'GIT_COMMITTER_EMAIL':'pi-web-notes@users.noreply.github.com'}
+                    'GIT_AUTHOR_NAME':'Nikita', 'GIT_AUTHOR_EMAIL':'nikita@users.noreply.github.com',
+                    'GIT_COMMITTER_NAME':'Pi Web Notes', 'GIT_COMMITTER_EMAIL':'nikita@users.noreply.github.com'}
 
     def git(self, *args, data=None, index=None):
         env = self.env if index is None else {**self.env,'GIT_INDEX_FILE':str(index)}
@@ -65,9 +52,9 @@ class GitNotes:
         return cp.stdout
 
     def head(self):
-        raw = self.git('ls-remote','--refs',self.remote,self.branch).decode().splitlines()
+        raw = self.git('ls-remote','--refs',self.remote,BRANCH).decode().splitlines()
         need(len(raw)==1, 'Dedicated diary branch is not configured.')
-        match = re.fullmatch(r'([a-f0-9]{40})\t'+re.escape(self.branch), raw[0])
+        match = re.fullmatch(r'([a-f0-9]{40})\t'+BRANCH, raw[0])
         need(match is not None, 'Unexpected published ref.')
         return match[1]
 
@@ -78,21 +65,20 @@ class GitNotes:
                 continue
             info, path = row.decode().split('\t',1)
             mode, kind, oid = info.split()
-            need(mode=='100644' and kind=='blob' and valid_path(path,self.prefix), 'Unexpected path or object on the diary branch.')
+            need(mode=='100644' and kind=='blob' and valid_path(path), 'Unexpected path or object on the diary branch.')
             tree[path] = oid
         return tree
 
     def publish(self, slug, files):
-        prefix = self.prefix
-        path = prefix if slug=='index' else prefix+slug+'/'
-        need(set(files) and all(valid_path(k,prefix) and k.startswith(path) for k in files), 'Publication exceeds the diary area.')
+        path = PREFIX if slug=='index' else PREFIX+slug+'/'
+        need(set(files) and all(valid_path(k) and k.startswith(path) for k in files), 'Publication exceeds the diary area.')
         if slug=='index':
-            need(set(files)=={prefix+'README.md'}, 'Index cannot include entry files.')
+            need(set(files)=={PREFIX+'README.md'}, 'Index cannot include entry files.')
         old = self.head()
-        self.git('fetch','--no-tags','--no-recurse-submodules',self.remote,self.branch)
+        self.git('fetch','--no-tags','--no-recurse-submodules',self.remote,BRANCH)
         need(self.git('rev-parse','FETCH_HEAD').decode().strip()==old, 'Branch moved while preparing publication.')
         prior = self.tree(old)
-        owned = {k for k in prior if k.startswith(path)} if slug!='index' else {k for k in prior if k==prefix+'README.md'}
+        owned = {k for k in prior if k.startswith(path)} if slug!='index' else {k for k in prior if k==PREFIX+'README.md'}
         new = {name:self.git('hash-object','-w','--stdin',data=body).decode().strip() for name,body in files.items()}
         if {k:prior[k] for k in owned}==new:
             return old, False
@@ -108,7 +94,7 @@ class GitNotes:
             need(self.tree(tree)==expected, 'Publication diff exceeds the selected diary entry.')
         commit = self.git('commit-tree',tree,'-p',old,data=('Notes: '+slug+'\n').encode()).decode().strip()
         try:
-            self.git('push','--porcelain','--no-follow-tags',self.remote,commit+':'+self.branch)
+            self.git('push','--porcelain','--no-follow-tags',self.remote,commit+':'+BRANCH)
         except (NotesError, subprocess.TimeoutExpired):
             # Never repeat a send; only a separate read can confirm an uncertain push.
             if self.head()!=commit:
@@ -117,9 +103,8 @@ class GitNotes:
         return commit, True
 
 class Diary:
-    def __init__(self, path, publisher, make_media, consents, *, repository=None):
+    def __init__(self, path, publisher, make_media, consents):
         self.path, self.publisher, self.make_media, self.consents = path, publisher, make_media, consents
-        self.repository = repository
 
     def execute(self, req):
         need(type(req) is dict and type(req.get('action')) is str and req['action'] in SHAPES, 'Unknown diary action.')
@@ -180,12 +165,11 @@ class Diary:
             need(needed <= grants.keys(), 'At least one quoted excerpt has no verified author consent.')
             markdown = QUOTE.sub(lambda m: grants[m[1]],markdown)
         need(len(markdown.encode())<=MAX_BODY, 'Publication exceeds the Markdown limit.')
-        area = self.publisher.prefix
-        prefix = area if slug=='index' else area+slug+'/'
+        prefix = PREFIX if slug=='index' else PREFIX+slug+'/'
         files = {prefix+'README.md':markdown.encode()}
         for name in assets:
             files[prefix+name] = db.execute('SELECT blob FROM asset WHERE slug=? AND name=?',(slug,name)).fetchone()[0]
         commit, changed = self.publisher.publish(slug,files)
         db.execute('UPDATE draft SET receipt=? WHERE slug=?',(commit,slug))
         return {'commit':commit,'new_commit':changed,'path':prefix+'README.md',
-                **({'url':f'https://github.com/{self.repository}/blob/{commit}/{prefix}README.md'} if self.repository else {})}
+                'url':'https://github.com/dimko33-lang/pi-web/blob/'+commit+'/'+prefix+'README.md'}

@@ -19,7 +19,9 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
   const fields = ['textOutput', 'voiceOutput', 'piOn', 'model', 'thinking', 'replyMode', 'systemPrompt', 'character', 'customPrompt', 'customOn', 'basePrompt', 'baseOn', 'toolsOn',
     'tail', 'tailOn', 'personLimit', 'memoryLimit', 'backgroundLimit'];
   const webFields = ['piOn','model','thinking','systemPrompt','character','customPrompt','customOn','basePrompt','baseOn','toolsOn','tail','tailOn','memory','memoryLimit'];
-  const profileFields = editor => editor.item.kind === 'web' ? webFields : fields.concat(editor.item.kind === 'group' ? ['personOn', 'groupOn', 'backgroundOn'] : ['memory'], editor.item.kind === 'private' ? ['voicePreset'] : []);
+  const selfFields = ['nikitaOn','nikitaCharacter','nikitaRules'];
+  const hasVoicePreset = item => item.kind === 'private' || item.kind === 'group';
+  const profileFields = editor => (editor.item.kind === 'web' ? webFields : fields.concat(editor.item.kind === 'group' ? ['personOn', 'groupOn', 'backgroundOn'] : ['memory'], hasVoicePreset(editor.item) ? ['voicePreset'] : [])).concat(selfFields, editor.item.publicNotesAvailable ? ['publicNotes'] : []);
   const fingerprintOf = item => JSON.stringify(item.settings, (key, value) => key === 'root' ? undefined : value);
   const status = document.querySelector('#status');
   const editors = new Map();
@@ -27,6 +29,15 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
   let revision = 0, pending = 0, syncing = false, writes = Promise.resolve();
   const editDelay = 450;
   let catalog = [], addressingNames = null;
+  // Share the tab order, not the account's catalog labels.
+  const order = ['web', 'piwep', 'curvelab', 'arri', 'lightcone', 'lake', 'moisimeiz',
+    'salon_nikita', 'owner_dm', 'guest_dm', 'individual_dm', 'individual_2_dm'];
+  const slot = item => /^dm_\d+$/.test(item.id) && item.kind === 'private'
+    ? ({'Alexey Belykh':'individual_dm', Olga:'individual_2_dm'}[item.label] || item.id) : item.id;
+  const rank = item => {
+    const index = order.indexOf(slot(item));
+    return index === -1 ? order.length : index;
+  };
   const request = async (url, body) => {
     const response = await fetch(url, { cache: 'no-store', ...(body ? {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
@@ -70,17 +81,14 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     return [name, input.type === 'checkbox' ? input.checked : input.type === 'number' ? input.valueAsNumber : input.value];
   }));
   const selectProfile = (id, push = false) => {
-    if (id === 'individual_2') id = [...editors.values()].find(editor => editor.item.kind === 'private' && editor.item.label === '@@SECOND_DM_LABEL@@')?.item.id;
-    if (id === 'individual') id = [...editors.values()].find(editor => editor.item.label === '@@PERSONAL_DM_LABEL@@')?.item.id;
-    if (!editors.has(id) && /^dm_\d+$/.test(id)) id = [...editors.values()].find(e=>e.item.kind==='private' && e.item.chatId===Number(id.slice(3)))?.item.id;
-    if (!editors.has(id)) id = editors.keys().next().value;
+    if (id === 'individual_2') id = 'individual_2_dm';
+    if (id === 'individual') id = 'individual_dm';
+    if (!editors.has(id)) {
+      id = [...editors.values()].find(e => slot(e.item) === id ||
+        (/^dm_\d+$/.test(id) && e.item.kind === 'private' && e.item.chatId === Number(id.slice(3))))?.item.id
+        || (editors.has('piwep') ? 'piwep' : editors.keys().next().value);
+    }
     if (!id) return;
-    const salon=document.querySelector('#salon-link');
-    const historyKey=/^dm_\d+$/.test(id)?(editors.get(id).item.label==='@@SECOND_DM_LABEL@@'?'individual_2':'individual'):id;
-    const canResume=/^(piwep|curvelab|arri|lightcone|lake|owner_dm|guest_dm|individual|individual_2|salon_nikita|moisimeiz)$/.test(historyKey);
-    if(salon && id==='web')salon.href='/';
-    else if(salon && account.key!==list.original){const peer=editors.get(id).item.chatId;salon.href=peer?'/nikita/accounts/'+account.key+'/'+encodeURIComponent(id)+'/':'#profiles';}
-    else if(salon)salon.href=canResume?'https://@@SITE_HOST@@/nikita/'+historyKey+'/?resume=1':'/go/hub?chat='+encodeURIComponent(id);
     for (const [key, editor] of editors) {
       if (!editor.section.hidden && key !== id) flushEditor(editor);
       editor.section.hidden = key !== id;
@@ -99,7 +107,10 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       const model = editor.form.elements.model.value;
       const metadata = await metadataFor(editor, model);
       if (generation !== editor.metadataGeneration || editor.form.elements.model.value !== model) return;
-      editor.form.elements.thinking.replaceChildren(...metadata.levels.map(level => new Option(({medium:'Med', minimal:'Min', xhigh:'XHi', high:'High', low:'Low', off:'Off'})[level.toLowerCase()] ?? level, level)));
+      const labels = ['openai/gpt-6.3-astra','openai-key/gpt-6.3-astra'].includes(model)
+        ? {low:'Low', medium:'Medium', high:'High', xhigh:'XHigh', max:'Max'}
+        : {medium:'Med', minimal:'Min', xhigh:'XHi', high:'High', low:'Low', off:'Off'};
+      editor.form.elements.thinking.replaceChildren(...metadata.levels.map(level => new Option(labels[level.toLowerCase()] ?? level, level)));
       editor.form.elements.thinking.value = metadata.levels.includes(selected) ? selected : metadata.level;
       editor.form.elements.thinking.disabled = false;
       return true;
@@ -114,16 +125,24 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     updateReplyHint(editor);
     const scope = editor.section.querySelector('[data-memory-scope]');
     scope.textContent = item.settings.memoryResetAt > 0
-      ? 'History: since the last New Chat. Old Chat reopens earlier retained messages.'
-      : 'History: all retained messages, within the saved limits.';
-    editor.section.querySelector('.scope').textContent = item.independent ? 'Independent settings' : 'Current defaults until first save';
-    const notice = editor.section.querySelector('[data-notice]');
-    notice.textContent = item.notice || ''; notice.hidden = !item.notice;
+      ? 'History: since the last New Chat.'
+      : item.kind === 'web' ? 'History: all retained messages, within the saved limits.'
+      : 'History: messages still visible in Telegram, within the saved limits.';
+    editor.section.querySelector('.scope').textContent = item.independent ? 'Independent settings' : 'Inherits current defaults; Nikita’s own text is local to this profile';
     editor.tab.textContent = item.label;
-    if (editor.development) editor.development.setAttribute('aria-pressed',String(item.developmentOn===true));
+    editor.section.querySelector('h2').textContent = item.label;
+    for (const button of editor.form.querySelectorAll('[data-action]')) button.disabled = !item.historyAvailable;
+    const notes = editor.form.elements.publicNotes;
+    if (notes) {
+      notes.disabled = !item.publicNotesAvailable;
+      if (notes.disabled) notes.checked = false;
+    }
+    if (item.id === 'owner_dm') {
+      for (const button of editor.section.querySelectorAll('[data-arm],[data-clear]')) button.disabled = !item.inspectionAvailable;
+    }
     if (editor.root) {
       const project = typeof item.projectTaskGate === 'boolean';
-      editor.root.disabled = !project && !item.rootAvailable;
+      editor.root.disabled = item.kind === 'web' ? !item.rootAvailable : !project;
       editor.root.setAttribute('aria-pressed', String(project ? item.projectTaskGate : item.settings.root === true));
     }
     const fingerprint = fingerprintOf(item);
@@ -158,16 +177,20 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
   }
   let reference;
   function addShowControls(form, id) {
-    for (const [toggle, name] of Object.entries({piOn: 'pi', baseOn: 'basePrompt', systemPrompt: 'character', customOn: 'customPrompt', tailOn: 'tail'})) {
+    for (const [toggle, name] of Object.entries({piOn: 'pi', baseOn: 'basePrompt', systemPrompt: 'character', customOn: 'customPrompt', nikitaOn: 'nikita', tailOn: 'tail'})) {
       const heading = form.elements[toggle].closest('.field-heading');
-      const area = name === 'pi' ? form.querySelector('[data-pi-reference]') : form.elements[name];
+      const label = heading.textContent.trim();
+      const area = name === 'pi' ? form.querySelector('[data-pi-reference]') :
+        name === 'nikita' ? form.querySelector('[data-nikita-instructions]') : form.elements[name];
       area.id = 'block-' + id + '-' + name;
-      const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Show';
+      const button = document.createElement('button'); button.type = 'button';
       button.className = 'instruction-show'; button.setAttribute('aria-controls', area.id);
-      button.setAttribute('aria-label', 'Show ' + heading.textContent.trim() + ' text'); heading.append(button);
+      heading.append(button);
       const key = 'profiles.show.' + (account.key===list.original?'':account.key+'.') + id + '.' + name;
       const display = open => {
         area.hidden = !open; button.setAttribute('aria-expanded', String(open));
+        button.textContent = open ? 'Hide' : 'Show';
+        button.setAttribute('aria-label', button.textContent + ' ' + label + ' text');
         if (open && name === 'pi') {
           const pre = area.querySelector('pre'); pre.textContent = 'Loading…';
           reference ??= request(endpoint + '/pi-reference').catch(error => { reference = null; throw error; });
@@ -186,7 +209,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     const api = prefix+'/inspection', status = details.querySelector('[role=status]'), pre = details.querySelector('pre');
     let seq = 0, busy = false;
     const update = async action => {
-      if (busy || !details.open || section.hidden || document.hidden) return;
+      if (busy || !details.open || section.hidden || document.hidden || details.querySelector('[data-arm]').disabled) return;
       busy = true; const id = ++seq;
       try {
         const data = await request(api, action ? {action} : undefined);
@@ -203,32 +226,35 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     const section = document.querySelector('#profile-template').content.firstElementChild.cloneNode(true);
     section.dataset.profile = item.id;
     if (item.id === 'owner_dm') addRequestInspector(section);
-    section.querySelector('h2').textContent = item.label;
     const web = item.kind === 'web';
     const privateConversation = web || item.kind === 'private' || item.kind === 'private_default';
     section.querySelector('.identity').textContent = web ? 'Your Pi web conversation.' : item.kind === 'private_default'
       ? 'Shared defaults; each person keeps a separate conversation and history.'
       : privateConversation ? 'Your private Telegram conversation.' : 'Telegram ' + (item.chatIds || [item.chatId]).join(' / ');
     const form = section.querySelector('form');
-    accountSwitches(form,list.accounts,account.key,web ? null : item.id==='individual_dm' && item.chatId ? 'dm_'+item.chatId : item.id,
+    accountSwitches(form,list.accounts,account.key,web ? null : slot(item),
       text=>message(form.querySelector('[data-account-error]'),text,Boolean(text)));
-    if (item.kind !== 'private') form.elements.voicePreset.parentElement.remove();
-    let root, development;
+    const voicePreset = form.elements.voicePreset;
+    if (!hasVoicePreset(item)) voicePreset.parentElement.remove();
+    else {
+      if (account.key === 'dim') voicePreset.setAttribute('aria-label', 'Dim voice preset');
+      voicePreset.parentElement.title = 'Choose the speaking voice for this conversation';
+      for (const option of voicePreset.options) option.textContent = 'Voice: ' + option.textContent;
+    }
+    // A disconnected slot keeps its controls. Only the server can authorize them.
+    const original = account.key === list.original;
+    if (!original || web || item.kind === 'private_default') form.elements.publicNotes.closest('label').remove();
+    let root;
     if (web) {
       for (const name of ['textOutput','voiceOutput']) form.elements[name].closest('label').remove();
       form.elements.replyMode.closest('.profile-picker-field').hidden = true;
       for (const button of form.querySelectorAll('[data-action]')) button.remove();
       section.querySelector('[data-reset-hint]').hidden = true;
     }
-    if (web || typeof item.projectTaskGate === 'boolean') {
+    if (web || (original && item.kind === 'group' && ['piwep','curvelab'].includes(item.id))) {
       root = document.createElement('button'); root.type = 'button'; root.className = 'toggle';
-      root.dataset.profileRoot = ''; root.textContent = !web && typeof item.developmentOn==='boolean' ? 'Project tasks' : 'Root'; root.title = web ? 'Host administration for Web only' : 'Owner-approved project tasks; no host shell';
+      root.dataset.profileRoot = ''; root.textContent = 'Root'; root.title = web ? 'Host administration for Web only' : 'Owner-approved project tasks; no host shell';
       (form.querySelector('[data-openai-account=plus]') || form.querySelector('.format-switches').lastElementChild)?.after(root);
-    }
-    if (typeof item.developmentOn==='boolean') {
-      development=document.createElement('button');development.type='button';development.className='toggle';
-      development.textContent='Develop';development.title='Allow changes in this profile only';
-      form.querySelector('.format-switches').append(development);
     }
     const toolbar = document.createElement('div'); toolbar.className = 'profile-toolbar';
     form.prepend(toolbar);
@@ -263,24 +289,22 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       count.addEventListener('input', () => { if (count.validity.valid) toggle.checked = count.valueAsNumber > 0; });
       count.addEventListener('focus', () => count.select());
     }
+    if (web) section.querySelector('[data-reset-hint]').textContent = 'New Chat starts a fresh Web chat context. Old Chat reopens retained Web chat history within the saved limit.';
     if (item.kind === 'private_default') section.querySelector('[data-reset-hint]').textContent =
-      'New Chat starts a fresh context separately for every guest. Old Chat reopens each guest\'s own retained history within the enabled Dialogue window. People never share history. Neither action deletes logs or cancels active replies; removed messages cannot be restored.';
+      'New Chat starts a fresh context separately for every guest. Old Chat reopens messages still visible in each guest\'s own Telegram conversation, within the enabled Dialogue window. People never share history. Neither action deletes messages or cancels active replies.';
     for (const model of catalog) {
       const label = model.label || model.name || model.id;
       form.elements.model.add(new Option(label, model.id));
     }
     const tab = document.createElement('a'); tab.className = 'nav-button'; tab.textContent = item.label;
+    tab.dataset.profileTab = item.id;
     tab.href = '/profiles?account='+account.key+'&chat=' + encodeURIComponent(item.id);
     tab.addEventListener('click', event => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault(); selectProfile(item.id, true);
     });
-    const editor = { section, form, tab, item, pickers, root, development, feedback: form.querySelector('.feedback'),
+    const editor = { section, form, tab, item, pickers, root, feedback: form.querySelector('.feedback'),
       baseline: null, dirty: false, conflict: false, edits: 0, metadataGeneration: 0 };
-    if (development) development.onclick=()=>enqueue(async()=>{
-      try{apply(await request(endpoint+'/'+encodeURIComponent(item.id),{action:'developmentGate',value:development.getAttribute('aria-pressed')!=='true'}));}
-      catch(e){message(editor.feedback,e.message,true);}
-    });
     if (root) root.onclick = () => enqueue(async () => {
       const value = root.getAttribute('aria-pressed') !== 'true';
       try {
@@ -288,7 +312,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
         message(editor.feedback, '');
       } catch (error) { message(editor.feedback, error.message, true); }
     });
-    form.elements.model.addEventListener('change', () => { editor.metadata = updateThinking(editor, ''); });
+    form.elements.model.addEventListener('change', () => { editor.metadata = updateThinking(editor, form.elements.thinking.value); });
     form.elements.replyMode.addEventListener('change', () => { updateReplyHint(editor); });
     const isText = input => input instanceof HTMLTextAreaElement || input.type === 'number';
     function edited(debounce) {
@@ -312,10 +336,10 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       enqueue(async () => {
         try {
           if (!editor.dirty || await persist(editor, 'save')) await persist(editor, button.dataset.action);
-        } finally { historyButtons.forEach(control => { control.disabled = false; }); }
+        } finally { historyButtons.forEach(control => { control.disabled = !editor.item.historyAvailable; }); }
       });
     });
-    document.querySelector('#profile-tabs').insertBefore(tab,document.querySelector('#salon-notes'));
+    document.querySelector('#profile-tabs').insertBefore(tab,document.querySelector('#back-to-chat'));
     document.querySelector('#profiles').append(section);
     editors.set(item.id, editor);
     return editor;
@@ -327,8 +351,9 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
     revision = data.revision;
     addressingNames = Array.isArray(data.addressingNames) ? data.addressingNames : null;
     document.querySelector('#title').textContent = label(account); document.title = label(account);
-    for (const item of data.profiles) {
-      if (item.id === 'lake') item.label = 'Soul Lake';
+    const dim = account.key === 'dim';
+    document.querySelector('#salon-notes').href = dim ? '/nikita/?account=dim' : '/nikita/';
+    for (const item of [...data.profiles].sort((a,b) => rank(a) - rank(b))) {
       fill(editors.get(item.id) || createEditor(item), item);
     }
     selectProfile(new URL(location.href).searchParams.get('chat'));
@@ -418,19 +443,5 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
       flushEdits(); event.preventDefault(); event.returnValue = '';
     }
   });
-  async function coreReview(id) {
-    if (!/^[a-f0-9]{64}$/.test(id || '')) return;
-    const box=document.createElement('section'), title=document.createElement('h2'), detail=document.createElement('pre');
-    title.textContent='Shared core update';box.append(title,detail);status.before(box);
-    try {
-      const url='/api/core-review/'+id, r=await request(url);
-      detail.textContent=`From: ${r.base}\nTo: ${r.target}\nCode: ${r.code}\nEnvironment: ${r.environment}\nTest receipt: ${r.test}\nRollback receipt: ${r.rollback}\n\n${r.diff}`;
-      const b=document.createElement('button');b.type='button';b.className='toggle';box.append(b);
-      b.textContent=r.decided?'Approval already recorded':'Approve this update';b.disabled=r.decided;
-      b.onclick=async()=>{b.disabled=true;try{await request(url,{action:'approve'});b.textContent='Approved · installation not yet verified';}
-        catch(e){b.textContent=e.message;}};
-    } catch(e) { detail.textContent=e.message; }
-  }
-  void coreReview(new URL(location.href).searchParams.get('coreReview'));
   void start();
 })();

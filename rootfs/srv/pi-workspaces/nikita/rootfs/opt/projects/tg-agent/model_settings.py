@@ -46,22 +46,6 @@ def personality_snapshot(panel=PANEL):
     return (character.strip() if saved.get('systemPrompt') is not False else '', custom.strip())
 
 
-def replies_enabled(key, panel=PANEL):
-    """Per-chat speaking permission; absent means the historical enabled state."""
-    saved = json.loads((panel/'data/settings.json').read_text())
-    if not isinstance(saved, dict):
-        raise ValueError('Invalid shared chat settings')
-    return saved.get(key) is not False
-
-
-def lightcone_replies_enabled(panel=PANEL):
-    return replies_enabled('lightconeReplies', panel)
-
-
-def debri_replies_enabled(panel=PANEL):
-    return replies_enabled('debriReplies', panel)
-
-
 def memory_snapshot(panel=PANEL):
     """Each switch starts a new context epoch; retained logs are not erased."""
     saved = json.loads((panel/'data/settings.json').read_text())

@@ -55,12 +55,16 @@ def requested(message,text,*,transcribed=False):
 def requested_turn(message,text,heard=()):
     return requested(message,text) or next((v for s in heard if (v:=requested(message,s,transcribed=True))),False)
 
+def profile_voice_preset(profile):
+    return 'charon-elder' if (profile or {}).get('voicePreset') == 'charon-elder' else 'gacrux'
+
+
 def voice_policy(base,message,text,heard=(),*,owner_dm=False,profile=None):
     # Called only after chat admission. Quotes/history never select an output mode.
     if text.startswith('/') or (owner_dm and text.strip().lower()=='ok' and not getattr(message,'media',None)):return False
     prefs=profile or {};typed=prefs.get('textOutput') is True;voice=prefs.get('voiceOutput') is True
-    # The preset selects a timbre only after a private profile has selected Google delivery.
-    preset = 'charon-elder' if getattr(message,'is_private',False) and prefs.get('voicePreset')=='charon-elder' else 'gacrux'
+    # Select timbre without changing whether voice delivery is requested.
+    preset = profile_voice_preset(profile)
     if typed or voice:
         microphone=bool(getattr(message,'voice',None)) and not getattr(message,'fwd_from',None)
         return preset if voice and (not typed or microphone) else False
@@ -130,8 +134,8 @@ async def prepare(text,*,cloud=False):
                 return stream,types.DocumentAttributeAudio(duration=max(1,round(n/rate)),voice=True,waveform=waveform)
         except (OSError,ValueError,EOFError,wave.Error,asyncio.TimeoutError):return None
 
-async def send_spoken(client,peer,mid,text,*,mode='qwen'):
-    if mode=='charon-elder' and (type(peer) is not int or peer<=0):return None
+async def send_spoken(client,peer,mid,text,*,mode='qwen',allow_group_charon=False):
+    if mode=='charon-elder' and (type(peer) is not int or not peer or (peer<0 and not allow_group_charon)):return None
     prepared=await prepare(text,cloud=mode) if mode=='qwen' or mode in GOOGLE_PRESETS else await prepare(text)
     if not prepared:return None
     stream,attr=prepared

@@ -6,8 +6,8 @@ import re
 
 from telethon import types, utils
 from telethon.extensions import markdown
-from recent_context import recent_messages
 from rich_replies import article_markdown, message_text
+from voice_history import voice_history_text
 
 log = logging.getLogger('nikita')
 CHAT_ID = -@@LC_PEER@@
@@ -43,7 +43,7 @@ def assistant_key(text):
 def dialogue_keys(state, current, dialogue=None):
     keys = set()
     # Omit background duplicates only when that dialogue is actually model-visible.
-    for row in (dialogue if dialogue is not None else recent_messages(state, current, limit=100)):
+    for row in dialogue or ():
         if row['role'] == 'assistant':
             keys.add(('assistant', assistant_key(row['text'])))
         else:
@@ -84,6 +84,7 @@ def pack_background(messages, state, current, before_id, quoted_reply_id=None, s
     keys = dialogue_keys(state, current, dialogue)
     selected, seen = [], set()
     used, omitted, clipped = 2, 0, 0
+    dialogue_ids = {row.get('id') for row in dialogue or ()}
     # Never include later messages even if an API/fake returns an unexpected page.
     candidates = sorted((m for m in messages if isinstance(getattr(m, 'id', None), int)
                          and 0 < m.id < before_id
@@ -94,7 +95,7 @@ def pack_background(messages, state, current, before_id, quoted_reply_id=None, s
         if message.id in seen:
             continue
         seen.add(message.id)
-        if message.id == quoted_reply_id:
+        if message.id == quoted_reply_id or message.id in dialogue_ids:
             omitted += 1
             continue
         raw = message_text(message).strip()
@@ -103,7 +104,7 @@ def pack_background(messages, state, current, before_id, quoted_reply_id=None, s
         if raw and key in keys:
             omitted += 1
             continue
-        record = record_for(message, raw, chat_id)
+        record = record_for(message, voice_history_text(getattr(state, 'db', None), chat_id, message, raw), chat_id)
         remaining = BACKGROUND_BYTES - used - 1
         encoded = json.dumps(record, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         if len(encoded) > remaining:

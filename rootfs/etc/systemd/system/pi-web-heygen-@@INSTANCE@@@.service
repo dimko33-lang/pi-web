@@ -6,7 +6,8 @@ StateDirectoryMode=0700
 LoadCredential=heygen-key:/etc/pi-web-speech/@@INSTANCE@@/heygen-key
 LoadCredential=portrait.jpg:/etc/pi-web-speech/@@INSTANCE@@/heygen-portrait.jpg
 ExecStart=/opt/pi-web-heygen-@@INSTANCE@@/venv/bin/python -B /opt/pi-web-heygen-@@INSTANCE@@/heygen_render.py
-Environment=CIRCLE_FFMPEG=/opt/pi-web-heygen-@@INSTANCE@@/ffmpeg
+Environment=CIRCLE_FFMPEG=/usr/bin/ffmpeg
+Environment=OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal

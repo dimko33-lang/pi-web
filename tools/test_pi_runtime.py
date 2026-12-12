@@ -71,7 +71,10 @@ def checks(pi, tmp):
 
     policy = json.loads((SHARED / 'policy.json').read_bytes())
     extension = tmp / 'agent_tools.ts'
-    extension.write_text((TG / extension.name).read_text().replace('/usr/local/lib/pi-tools/', str(SHARED) + '/'))
+    extension.write_text((TG / extension.name).read_text().replace('/usr/local/lib/', str(SHARED.parent) + '/'))
+    (tmp / 'legacy-compat.ts').write_bytes((PANEL / 'legacy-compat.ts').read_bytes())
+    capture = tmp / 'pi-context-extension.ts'
+    capture.write_text((PANEL / capture.name).read_text().replace('/usr/local/lib/', str(SHARED.parent) + '/'))
     collect = runpy.run_path(str(TG / 'turn_wait.py'))['collect_pi']
     broker_path = str(tmp / 'broker.sock')
     with serving(ThreadingHTTPServer(('127.0.0.1', 0), Provider)) as server, serving(socketserver.UnixStreamServer(broker_path, Broker)):
@@ -82,22 +85,24 @@ def checks(pi, tmp):
         env = {'PATH': os.environ['PATH'], 'HOME': str(tmp), 'PI_CODING_AGENT_DIR': str(agent), 'PI_OFFLINE': '1', 'NO_COLOR': '1'}
         base = [str(pi), '--print', '--mode', 'json', '--model', MODEL, '--thinking', 'off', '--no-extensions', '--no-skills', '--no-context-files', '--no-prompt-templates']
         public = ('public_browser', 'turn_artifact')
-        common = (*public, 'telegram_common')
+        common = (*public, 'telegram_common', 'telegram_workspace')
         scenarios = {
             'guest': common, 'owner': (*common, 'telegram_operator', 'telegram_access_admin'),
-            'message': (*common, 'telegram_message'), 'group': (*common, 'telegram_message', 'telegram_pin'),
+            'message': (*common, 'telegram_message', 'telegram_native'), 'group': (*common, 'telegram_message', 'telegram_native', 'telegram_pin'),
             'disabled': (), 'self_dev': ('nikita_workshop',),
             'curvelab_web': (*public, 'curvelab_editor'),
-            'curvelab_telegram': (*common, 'curvelab_editor'),
+            'curvelab_telegram': (*public, 'telegram_common', 'curvelab_editor'),
         }
         for role, grants in scenarios.items():
             seen.clear()
             actual = {'disabled':'guest', 'message':'guest', 'group':'guest', 'curvelab_telegram':'public_research'}.get(role, role)
-            expected = {name for grant in grants for name in policy[grant]}
+            allowed = {name for grant in grants for name in policy[grant]}
+            # Broker policy also contains legacy operations not registered as Pi tools.
+            expected = allowed - {'telegram_search', 'telegram_read'}
             requested = ('browser', {'operation': 'read', 'url': 'https://fixture.invalid/'}) if role == 'guest' else None
             args = base + ['--no-session', '--no-mcp', '--no-approve', '--no-builtin-tools', '--extension', str(extension), '--system-prompt', 'Base.']
             if not expected: args += ['--no-tools']
-            tg_env = {**env, 'PI_SCOPED_TOOLS': json.dumps(sorted(expected)), 'NIKITA_ROLE': actual, 'NIKITA_TOOLS_ENABLED': '0' if role == 'disabled' else '1', 'NIKITA_GROUP_IDEAS': 'edit' if role == 'group' else '', 'NIKITA_TOKEN': 'fixture', 'NIKITA_SOCKET': broker_path, 'NIKITA_SYSTEM_FILE': str(tmp / 'prompt')}
+            tg_env = {**env, 'PI_SCOPED_TOOLS': json.dumps(sorted(allowed)), 'NIKITA_ROLE': actual, 'NIKITA_TOOLS_ENABLED': '0' if role == 'disabled' else '1', 'NIKITA_GROUP_IDEAS': 'edit' if role == 'group' else '', 'NIKITA_TOKEN': 'fixture', 'NIKITA_SOCKET': broker_path, 'NIKITA_SYSTEM_FILE': str(tmp / 'prompt')}
 
             async def turn():
                 pipe = asyncio.subprocess.PIPE
@@ -115,8 +120,9 @@ def checks(pi, tmp):
                 assert 'Fixture page.' in json.dumps(seen[1]['messages'])
 
         requested = ('browser', {'operation': 'screenshot', 'target': 'chat'}); seen.clear()
-        args = base + ['--approve', '--no-builtin-tools', '--session-id', '01234567-0000-4000-a000-000000000001', '--session-dir', str(tmp / 'sessions'), '--extension', str(SHARED / 'host.ts'), '--extension', str(PANEL / 'pi-context-extension.ts'), '--system-prompt', PROMPT, 'Test.']
-        result = subprocess.run(['bash', '-c', 'exec 3>context.jsonl; exec "$@"', 'fixture', *args], env={**env, 'PI_SCOPED_TOOLS': json.dumps(['browser','deliver_file']), 'PI_WEB_CONTEXT_FD': '3', 'PI_WEB_VISION_ENDPOINT': endpoint + '/api/vision/capture', 'PI_WEB_VISION_TOKEN': 'fixture-vision'}, cwd=tmp, check=True, capture_output=True, timeout=30)
+        args = base + ['--approve', '--no-builtin-tools', '--session-id', '01234567-0000-4000-a000-000000000001', '--session-dir', str(tmp / 'sessions'), '--extension', str(SHARED / 'host.ts'), '--extension', str(capture), '--system-prompt', PROMPT, 'Test.']
+        result = subprocess.run(['bash', '-c', 'exec 3>context.jsonl; exec "$@"', 'fixture', *args], env={**env, 'PI_SCOPED_TOOLS': json.dumps(['browser','deliver_file']), 'PI_WEB_CONTEXT_FD': '3', 'PI_WEB_VISION_ENDPOINT': endpoint + '/api/vision/capture', 'PI_WEB_VISION_TOKEN': 'fixture-vision'}, cwd=tmp, capture_output=True, timeout=30)
+        assert result.returncode == 0, result.stderr[-1000:]
         events = list(map(json.loads, result.stdout.splitlines()))
         assert captures == [{'target': 'chat'}]
         assert any(e['type'] == 'message_update' and e.get('assistantMessageEvent', {}).get('delta') == ANSWER for e in events)
@@ -129,9 +135,12 @@ def checks(pi, tmp):
             result = subprocess.run(['node', str(PANEL / 'pi-context-reader.mjs')], input=json.dumps(args), text=True, env=env, cwd=tmp, capture_output=True, check=True, timeout=20)
             return json.loads(result.stdout)
         assert reader('thinking')['levels'] and reader('context')['contextWindow'] == 64000
-        for model in json.loads((PANEL.parent / 'models.json').read_bytes()):
+        # The live catalog includes models supplied by the panel's private-directory metadata.
+        local = json.loads((ROOT.parent / 'deployment/reference-defaults.json').read_bytes())['modelMetadata']['browser']
+        (agent / 'models.json').write_text(json.dumps({'providers':local}))
+        for model in json.loads((ROOT / 'etc/pi-web-instance/model-catalog.json').read_bytes()):
             metadata = reader('thinking', model)
-            assert metadata['defaultLevel'] in metadata['levels'], model
+            assert metadata and metadata['defaultLevel'] in metadata['levels'], model
         # Same internal SDK entry points as the panel's /pi-reference route.
         subprocess.run(['node', '--input-type=module', '-e', '''
             const core = process.argv[1];

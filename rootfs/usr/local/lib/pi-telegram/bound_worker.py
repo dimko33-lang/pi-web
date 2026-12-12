@@ -10,10 +10,10 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from account_ipc import service_config, inherited_socket, verify_session, history_handler
+from account_ipc import service_config, verify_session
 
-async def serve(account, ident, bot, client, listener, stop, runtime_type, read_bindings, event_type, state_request):
-    rt = server = watch = stopping = None
+async def serve(account, ident, bot, client, stop, runtime_type, read_bindings, event_type, state_request):
+    rt = watch = stopping = None
     active = set()
     accepting = False
     try:
@@ -23,7 +23,6 @@ async def serve(account, ident, bot, client, listener, stop, runtime_type, read_
         rt.me = me
         await rt.start()
         def current(): return read_bindings(account, rt.panel)
-        server = await asyncio.start_unix_server(history_handler(rt, current, pwd.getpwnam('pi-browser').pw_uid), sock=listener, limit=2048)
         async def incoming(event):
             if not accepting or stop.is_set(): return
             task = asyncio.current_task()
@@ -47,8 +46,6 @@ async def serve(account, ident, bot, client, listener, stop, runtime_type, read_
         for task in (watch, stopping):
             if task is not None: task.cancel()
         await asyncio.gather(*(t for t in (watch,stopping) if t is not None), return_exceptions=True)
-        if server: server.close(); await server.wait_closed()
-        else: listener.close()
         # SIGTERM fences new turns before waiting for any reply/delivery already in progress.
         if active: await asyncio.gather(*tuple(active), return_exceptions=True)
         try:
@@ -70,10 +67,9 @@ async def main(key):
     from bound_account import BoundRuntime, bindings
     from telethon import events, functions
     if bot.HERE!=Path(account['state']).resolve() or bot.OWNER_ID!=0 or Path(bot.SESSION)!=session: raise ValueError('Account scope mismatch')
-    listener=inherited_socket()
     stop=asyncio.Event();loop=asyncio.get_running_loop()
     for sig in (signal.SIGINT,signal.SIGTERM):loop.add_signal_handler(sig,stop.set)
     client=bot.TelegramClient(bot.SESSION,bot.API_ID,bot.API_HASH,catch_up=False,flood_sleep_threshold=0);client.session.save_entities=False
-    await serve(account,ident,bot,client,listener,stop,BoundRuntime,bindings,events.NewMessage,functions.updates.GetStateRequest)
+    await serve(account,ident,bot,client,stop,BoundRuntime,bindings,events.NewMessage,functions.updates.GetStateRequest)
 
 if __name__=='__main__': asyncio.run(main(sys.argv[1]))

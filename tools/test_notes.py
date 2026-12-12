@@ -10,13 +10,12 @@ import unittest
 
 LIB=Path(__file__).resolve().parents[1]/'rootfs/usr/local/lib'
 sys.path[:0]=[str(LIB/'pi-nikita-notes'),str(LIB/'nikita-notes-publisher')]
-from publisher import Diary, GitNotes, NotesError, target
+from publisher import Diary, GitNotes, NotesError, BRANCH, PREFIX
 from notes_publisher import publication
 
 JPEG = b'\xff\xd8\xfffixture\xff\xd9'
 OGG = b'OggSfixtureOpusHead'
-BRANCH = 'refs/heads/notes/lab'
-PREFIX = 'notes/test-diary/'
+
 
 def git_init(path):
     subprocess.run(['/usr/bin/git','init','-q','--bare','--template=',str(path)],check=True)
@@ -31,10 +30,10 @@ class Notes(unittest.TestCase):
         folder = Path(tmp.name)
         self.remote, self.local = folder/'upstream.git', folder/'sealed.git'
         git_init(self.remote); git_init(self.local)
-        self.g = GitNotes(self.local,remote=str(self.remote),branch=BRANCH,prefix=PREFIX)
+        self.g = GitNotes(self.local,remote=str(self.remote))
         blob = self.g.git('hash-object','-w','--stdin',data=b'').decode().strip()
         media = self.g.git('mktree',data=f'100644 blob {blob}\t.gitkeep\n'.encode()).decode().strip()
-        notes = self.g.git('mktree',data=f'040000 tree {media}\ttest-diary\n'.encode()).decode().strip()
+        notes = self.g.git('mktree',data=f'040000 tree {media}\tnikita\n'.encode()).decode().strip()
         tree = self.g.git('mktree',data=f'040000 tree {notes}\tnotes\n'.encode()).decode().strip()
         self.seed = commit(self.g,tree)
         self.main_tree = self.g.git('mktree',data=f'100644 blob {blob}\tmain-code.txt\n'.encode()).decode().strip()
@@ -45,7 +44,7 @@ class Notes(unittest.TestCase):
         def media(action,prompt):
             self.invocations.append((action,prompt))
             return JPEG if action=='illustrate' else OGG
-        self.diary = Diary(drafts,self.g,media,lambda:self.grants,repository='example/lab')
+        self.diary = Diary(drafts,self.g,media,lambda:self.grants)
 
     def go(self, action, **kwargs):
         return self.diary.execute({'action':action,**kwargs})
@@ -65,7 +64,7 @@ class Notes(unittest.TestCase):
             self.go('publish',slug=slug,revision=3,assets=['sketch.jpg'])
         r=self.go('publish',slug=slug,revision=4,assets=['sketch.jpg','voice.ogg']); h=r['commit']
         self.assertTrue(r['new_commit']); self.assertEqual(self.g.head(),h)
-        self.assertEqual(r['url'],f'https://github.com/example/lab/blob/{h}/{PREFIX}{slug}/README.md')
+        self.assertEqual(r['url'],f'https://github.com/dimko33-lang/pi-web/blob/{h}/{PREFIX}{slug}/README.md')
         self.assertTrue(self.g.git('rev-list','--parents','-n1',h).decode().endswith(self.seed+'\n'))
         self.assertEqual(set(self.g.tree(h)),{PREFIX+'.gitkeep',*(PREFIX+slug+'/'+x for x in ('README.md','sketch.jpg','voice.ogg'))})
         self.assertFalse(self.go('publish',slug=slug,revision=4,assets=['voice.ogg','sketch.jpg'])['new_commit'])
@@ -95,14 +94,9 @@ class Notes(unittest.TestCase):
             self.go('publish',slug=slug,revision=1,assets=[])
 
     def test_target_cannot_select_main_or_an_arbitrary_path(self):
-        path = self.diary.path/'target.json'
-        cfg = {'repository':'example/lab','branch':'notes/lab','prefix':PREFIX}
-        import json
-        path.write_text(json.dumps(cfg))
-        self.assertEqual(target(path),('example/lab',BRANCH,PREFIX))
-        for bad in ({'branch':'main'},{'prefix':'../notes/'},{'repository':'example/lab;echo'}):
-            path.write_text(json.dumps({**cfg,**bad}))
-            with self.assertRaises(NotesError): target(path)
+        self.assertEqual((BRANCH,PREFIX),('refs/heads/notes/nikita','notes/nikita/'))
+        for bad in ({'branch':'main'},{'prefix':'../notes/'},{'repository':'other/lab'}):
+            with self.assertRaises(NotesError): self.go('list',**bad)
 
     def test_local_publisher_cannot_publish_elsewhere(self):
         encode = lambda x:base64.b64encode(x).decode()

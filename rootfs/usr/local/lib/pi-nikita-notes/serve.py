@@ -9,7 +9,7 @@ import stat
 import struct
 import subprocess
 from pathlib import Path
-from publisher import CONFIG, PREFIX, STATE, Diary, NotesError, need, target, target_id
+from publisher import CONFIG, STATE, Diary, NotesError, need
 
 HERE = Path(__file__).resolve().parent
 TG = Path('/srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent')
@@ -28,18 +28,15 @@ def read_consents():
     return grants
 
 class RelayPublisher:
-    def __init__(self, prefix=PREFIX, binding=None):
-        self.prefix, self.binding = prefix, binding
-
     def publish(self, slug, files):
-        # Ordinary Pi workers cannot reach the local root-only publisher socket.
+        # The model host has a Root mode. Keep GitHub authorization off this host.
         with socket.socket(socket.AF_UNIX) as relay:
             relay.settimeout(115)
             try:
                 relay.connect(str(STATE/'publisher.sock'))
             except OSError:
                 raise NotesError('The trusted Git publisher is offline. The draft stays private.') from None
-            request = {'slug':slug,'target':self.binding,'files':{p:base64.b64encode(b).decode() for p,b in files.items()}}
+            request = {'slug':slug,'files':{p:base64.b64encode(b).decode() for p,b in files.items()}}
             relay.sendall(json.dumps(request).encode()+b'\n')
             reply = json.loads(relay.makefile('rb').readline(2048))
         need(type(reply) is dict and type(reply.get('changed')) is bool
@@ -65,17 +62,7 @@ def main():
         try:
             raw = conn.makefile('rb').readline(384001)
             need(raw.endswith(b'\n') and len(raw)<=384000, 'Invalid diary request.')
-            request = json.loads(raw)
-            if type(request) is dict and request.get('action')=='publish':
-                path = Path('/etc/nikita-notes-publisher/target.json')
-                need(path.exists() and trusted_file(path, private=True) and path.stat().st_size<=4096,
-                     'The local Git publisher is not configured. The draft stays private.')
-                repository, branch, prefix = target(path)
-                relay = RelayPublisher(prefix, target_id(repository,branch,prefix))
-                diary = Diary(STATE, relay, make_media, read_consents, repository=repository)
-            else:
-                diary = Diary(STATE, RelayPublisher(), make_media, read_consents)
-            result = diary.execute(request)
+            result = Diary(STATE, RelayPublisher(), make_media, read_consents).execute(json.loads(raw))
         except NotesError as exc:
             result = {'error':str(exc)}
         except (ValueError, OSError, subprocess.SubprocessError) as exc:

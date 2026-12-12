@@ -1,18 +1,32 @@
 server {
  listen 80; listen [::]:80;
  server_name @@PUBLIC_HOST@@;
- location ^~ /.well-known/acme-challenge/ { root /var/www/instance-site-acme; }
+ location ^~ /.well-known/acme-challenge/ { root /var/www/dimko33-acme; }
  location / { return 301 https://@@PUBLIC_HOST@@$request_uri; }
 }
 server {
  listen 443 ssl; listen [::]:443 ssl;
  server_name @@PUBLIC_HOST@@;
- ssl_certificate /etc/letsencrypt/live/pi-web-public/fullchain.pem;
- ssl_certificate_key /etc/letsencrypt/live/pi-web-public/privkey.pem;
+ ssl_certificate /etc/letsencrypt/live/nikita-production/fullchain.pem;
+ ssl_certificate_key /etc/letsencrypt/live/nikita-production/privkey.pem;
  root /var/www/pi-web-public;
  index index.html;
  add_header X-Content-Type-Options nosniff always;
  add_header Referrer-Policy no-referrer always;
+ location = /notes { return 301 https://@@SITE_HOST@@/nikita/$is_args$args; }
+ location = /notes/ { return 301 https://@@SITE_HOST@@/nikita/$is_args$args; }
+ location = /nikita { return 301 https://@@SITE_HOST@@/nikita/$is_args$args; }
+ location = /nikita/ { rewrite ^ /nikita/_legacy_public last; }
+ location ~ "^/nikita/[0-9]{4}-[0-9]{2}-[0-9]{2}/[a-z0-9-]+/?$" { rewrite ^ /nikita/_legacy_public last; }
+ location = /nikita/_legacy_public {
+    internal;
+    access_log off;
+    proxy_pass_request_headers off; proxy_pass_request_body off; proxy_set_header Content-Length "";
+    proxy_set_header X-Note-Uri $request_uri;
+    proxy_set_header X-Note-Scope alias;
+    proxy_hide_header X-Note-Public;
+    proxy_pass http://unix:/run/nikita-history-view.sock;
+ }
  location ~ /\. { return 404; }
  location / { try_files $uri $uri/ =404; }
 }
