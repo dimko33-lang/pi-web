@@ -1,34 +1,113 @@
-# Ubuntu 24.04: new installation
+# Установка Pi Web v0.16.2-rc.7 на Ubuntu 24.04
 
-Use a **fresh** Ubuntu Server 24.04 x86-64 system with systemd, at least two vCPUs, 18 GiB free and inbound TCP 80/443. Take a machine snapshot first. This release is not an in-place upgrade or a project deletion tool. It refuses an installation owned by another release. To roll back, keep new private data separately and restore the machine snapshot; do not install an older kit over this one.
+Это инструкция для **нового сервера**. [Состав поставки и границы доступа](reference-install.md) · [Файлы релиза](https://github.com/dimko33-lang/pi-web/releases/tag/v0.16.2-rc.7). Для Web достаточно собственного сервера и доступа к провайдеру модели. Аккаунты Telegram, публикация в GitHub и платные мультимедийные сервисы подключаются отдельно.
 
-**Snapshot vs. release.** The public installer pins a release archive, not the tip of `main`. The new-install defaults in this snapshot leave the browser instructions, Telegram role files, custom prompts and response styles empty. The editors and access controls remain available; existing installations and private backups are not modified. For an explicitly approved private test, verify the supplied archive checksum, extract it into a new directory and run `sudo python3 -B tools/ubuntu_install.py` from the extracted top directory. See [scope of this review](reference-review.md).
+## 1. Подготовьте хост
 
-This release installs Node 22.23.4 and Pi 1.6.0 from the release's runtime lock, not from npm's `latest` tag. The installer's version check must match `deployment/platform.json`.
+- Чистая Ubuntu Server 24.04 x86-64 с systemd, минимум 2 vCPU и 18 ГиБ свободного места на корневом разделе. Для ориентира: тестовая машина — 4 vCPU, 6 ГиБ RAM, диск 36 ГиБ. Нужны права root, возможность монтировать ext4 и запускать Docker. Обычный непривилегированный контейнер не заменяет VM.
+- Сделайте снимок сервера. Не устанавливайте поверх чужого nginx, Docker-приложений или прежнего Pi Web. Это не обновление и не восстановление Backup.
+- Нужен исходящий доступ к GitHub Releases, Ubuntu, Node.js, npm, PyPI, ресурсам Playwright, образам Docker и речевым моделям. SHA-256 дистрибутива относится к архиву Pi Web, а не ко всем последующим сетевым загрузкам.
+- Для публичной установки направьте на сервер базовое имя и поддомены `www`, `panel`, `pi`, `editor`, `www.editor`, `static`. Проверьте снаружи все записи A и, если есть, AAAA. Откройте TCP 80 и 443. ACME проверяет доступность через порт 80; `static` входит в набор сертификата, даже если собственный сайт ещё не настроен.
+- Если планируете привязать Telegram при развёртывании, **сначала прочитайте раздел 5**. Без файла привязок программа установится, но не будет знать, каким реальным людям и группам соответствуют вкладки.
 
-To test the source in `main` rather than the published bootstrap's older pin, check out the intended commit and run the same `sudo python3 -B tools/ubuntu_install.py` command at the repository root. The launcher’s `--verify-only` mode verifies a pinned download without installing. Ubuntu, Node/npm, PyPI, Playwright, speech assets and Docker images require network access. If Ubuntu's background updates hold an APT lock, the installer waits up to five minutes for that APT command without interrupting the updates. If it times out, let the package manager finish, then re-run the **same** release to resume the failed stage. State is private under `/var/lib/pi-web-installer`. The browser and Telegram identities are separate. The new owner link is in `/var/lib/pi-web-installer/access.txt` (root only); provider enrollment uses the native host owner's terminal `pi /login`. The browser runs as `pi-browser` and does not receive the owner's home. Only the owner should have panel access; host administration mode starts off.
+## 2. Проверьте версию и установите
 
-By default the IPv4 address is taken from SSH or routing and mapped to a dashed address under `sslip.io`. If necessary pass `PI_WEB_PUBLIC_IP` or set `PI_WEB_DOMAIN` to a base domain you control, with its apex, `www`, `panel`, `pi`, `editor`, `www.editor` and `static` pointing at the server. Put variables in the installer's environment, e.g. on the **right** of the pipe with `sudo env PI_WEB_DOMAIN=lab.example.org bash`. ACME requires working public DNS and port 80. `PI_WEB_TLS=self-signed` explicitly selects private test TLS (trust its certificate separately); there is no silent HTTP fallback.
+Выполните в приватном терминале. Сначала можно проверить загрузку и структуру архива без установки и без root:
 
-## Empty workspaces, working tools
+```bash
+curl -fsSL https://dimko33-lang.github.io/pi-web/install.sh | bash -s -- --verify-only
+```
 
-No user application runs on startup. The application host (`editor.BASE`) initially returns 404. It is independent of the authenticated owner panel; publishing to it makes the application's HTTP responses public. Applications needing private pages must implement their own authorization. The two static sites (`pi.BASE`, `static.BASE`) also start without content. The archive UIs remain available with empty data. No articles, projects, template project source or previous releases are downloaded in a later install step.
+Для этого выпуска ожидаются `Fetching Pi Web v0.16.2-rc.7`, `483 files, 14 links` и `Pinned archive verified. Nothing installed.` Если загрузчик уже указывает на другую версию, не используйте его для воспроизведения rc.7. Возьмите `pi-web-v0.16.2-rc.7.tar.gz` и файл `.sha256` со страницы именно этого релиза. Не путайте их с автоматически созданными GitHub **Source code**. Проверка двух скачанных файлов в одном каталоге:
 
-- **Browser:** the owner can create and edit files in the browser agent's own `/srv/pi-workspaces/browser/rootfs/opt/projects`. Browser files and Telegram workspaces stay separate. The panel's authenticated Save includes both.
-- **Static hosting:** on an explicit publishing request a bound publishing group can create or edit `site/<name>/index.html` and supporting files through the real workspace tool. The two bind mounts map to `/var/www/pi-web-public` and `/srv/nikita-projects/arri/public`. These are private-instance files even if the owner chooses to serve them publicly. Do not put secrets there.
-- **App hosting:** the development group has `curvelab_command`; the owner can also use `sudo nikita-project exec` on the host (shell script from stdin). Commands run in `/project` on the bounded mounted volume, inside the existing no-network project container with its scoped dependency proxy and locked Chromium headless shell. Create the app and its own `package.json`, install its dependencies in this workspace and supply `npm start` listening on `127.0.0.1:5080` or `PORT`. No source or lockfile from a user's project is preloaded. `nikita-project check` verifies a candidate without switching traffic; `publish` health-checks then switches the separate app hostname. `withdraw` takes it offline and `rollback` selects the previous slot, including the initial unpublished state. The same broker accepts `@check`, `@publish`, `@withdraw`, `@rollback` from the authorized development group only. Neither the app nor the development container receives the panel password or Docker socket.
-- **Private Save:** the download button invokes the private registry/rsync exporter, not the release packer. `/srv/nikita-projects`, `/var/www`, both application workspaces and the Salon publication/archive stores are recursive backup roots, including private working code, project data and release slots. Place other roots explicitly in `/etc/nikita-home-save/projects.json`; symlinks do not include external targets. Save can contain secrets, private correspondence and project IP. Keep it private and encrypted at rest. Save is not a bootable disk, an encrypted export by itself, or a cross-store transactional snapshot. Before cutover, quiesce writes and test an actual restore; rebuild disposable dependencies from locks. The public package checks are deliberately **not** applied to a private Save.
+```bash
+sha256sum -c pi-web-v0.16.2-rc.7.tar.gz.sha256
+```
 
-## Enrollment (optional and separate)
+Стандартная установка через GitHub Pages с явным доменом (замените `example.org`):
 
-The panel starts with eleven Nikita slots and ten independent Dim slots, independent of peer enrollment. A disconnected slot has `chatId: null`. Both individual slots start with neutral labels instead of personal names. Set `PERSONAL_DM_LABEL` and `SECOND_DM_LABEL` in the same private bindings file to restore their display names. Supply your own root-owned 0600 partial binding JSON via `PI_WEB_BINDINGS` **before first install**. See `deployment/bindings.json`. Peer magnitudes are positive strings. `PROJECT_PEER` is the shared publishing group, `LAB_PEER` the sandbox app group and `ARRI_PEER` the secondary static-site group (historical key, not project content). Absent identifiers create no Telegram binding. `OWNER_ID` and `ACCOUNT_ID` must both be explicitly bound before Telegram enrollment; groups remain optional. A private `PERSONAL_DM_ID` associates the individual slot and its settings with `dm_<id>` on first installation. The rendered catalog is private under `/etc/pi-web-instance/profile-catalog.env`. `SECOND_DM_ID` and `SECOND_DM_LABEL` bind Nikita's second individual slot. Existing saved settings are not migrated or erased by this release.
+```bash
+curl -fsSL https://dimko33-lang.github.io/pi-web/install.sh | sudo env PI_WEB_DOMAIN=example.org bash
+```
 
-Keep both Telegram accounts off until deliberately enrolled. Leave both standalone Salon timers off. Use a genuinely independent account or fence and stop the old client and collectors first. Provide `/etc/pi-web-instance/telegram-client.json` with integer `api_id`, string `api_hash` and optional Telethon proxy (root-owned, readable only by the required service UID via ACL). Create `account.session` as `pi-nikita` in `/opt/tg-agent` using its venv and private config; verify `get_me().id` against the bound account and disconnect. Telegram Pi uses its own `tg-agent/home`. Once verified, the root operator can create `/etc/pi-web-instance/telegram-enrolled` and explicitly enable/start `tg-agent.service`; the existing Salon collectors use that same connected client. Removing the marker is not a stop command. Do not run the same account session on two hosts.
+Без собственного домена можно выполнить `curl -fsSL https://dimko33-lang.github.io/pi-web/install.sh | sudo bash`. Для `sslip.io` используется публичный IPv4 из `PI_WEB_PUBLIC_IP`, SSH или маршрута. Если определяется частный адрес, задайте публичный IP либо свой домен. Параметры передаются **справа от `|`**. Короткий URL на другом сайте может быть закреплён на прежнем выпуске; для проверки используйте прямой адрес Pages выше.
 
-The fresh browser and Telegram profiles select GPT, with no external API key set. After `pi /login`, verify the authorized provider in the panel. Other configured model providers remain optional. The owner can enroll a second independent ChatGPT OAuth grant with `pi-openai enroll-plus` from a temporary Pi auth file; use `pi-openai status` and `pi-openai use pro|plus` or the owner controls in Profiles. The actual grants belong to the native root Pi auth store and must stay private. In the bound project room with Tools on, `chat_ideas` can read an own Rich Message record and create or edit it on a direct owner request. `MAIN_PIN_TITLE` in the same private first-install bindings file defaults to `Main Record`. Give the account permission to pin if this feature is wanted. The tool keeps the verified message ID and does not create a replacement on an uncertain edit. Other authorized groups keep their existing Ideas workflow. Installation never sends or pins a message.
+Только для изолированной VM с локальным DNS или подстановкой имён:
 
-The diary saves drafts locally without Git credentials. To enable publishing, prepare a dedicated `notes/<name>` GitHub branch containing only the matching diary area (an empty `.gitkeep` within `notes/<name>/` is sufficient). In a root-only directory `/etc/nikita-notes-publisher`, provision a root-owned `0600` `target.json` with `repository`, `branch` and `prefix` (for example `{"repository":"example/project","branch":"notes/journal","prefix":"notes/journal/"}`), the repository deploy key as `git-key`, and a verified GitHub SSH host key as `github.known_hosts`. Enable `nikita-notes-publisher.socket` when configured. Stop the publisher service before replacing the target and then restart the socket. The key is repository-scoped; the local publisher limits writes to the configured diary branch and prefix. Host root can access the key; ordinary Pi workers cannot. No Mac or SSH relay is required. A failed publication does not delete the draft.
+```bash
+curl -fsSL https://dimko33-lang.github.io/pi-web/install.sh | sudo env PI_WEB_DOMAIN=piweb.test PI_WEB_TLS=self-signed bash
+```
 
-Shared-core review uses durable local decisions. A fresh instance starts with the installed runtime and an empty, unattached checked control plane; it contains no staged update, grant, approval or prior generation. Only a separately prepared pair with both real probe receipts can be reviewed and switched. See [checked core](checked-core.md). Profile Develop is separate and starts off.
+Этот вариант не проверяет публичный DNS и ACME. На клиенте нужно отдельно настроить разрешение имён и доверие к тестовому сертификату. Автоматического перехода на HTTP нет.
 
-Voice/video/image and model authorizations remain private. Gacrux reads `google-key` and its enrollment marker; Anam is the default circle provider with `anam-key` and your bound avatar. HeyGen needs its own key, portrait and explicit provider selection. Broker paths in `/etc/pi-web-speech/` are named by the hash of the Telegram venv path; never put credentials or portraits in Git. Ordinary maintenance does not require a Telegram post or paid generation.
+После проверки хеша и состава идут восемь этапов: `packages`, `accounts`, `mount`, `payload`, `private-seeds`, `dependencies`, `certificate`, `activation`. Этап зависимостей может занять значительное время. Устанавливаются в том числе Node.js 22.23.4 и Pi 1.6.0 по файлам выпуска, а не из `latest`.
+
+## 3. Откройте панель и проверьте установку
+
+В конце появится приватная ссылка входа. Её копия — `/var/lib/pi-web-installer/access.txt`, доступная только root. Открывайте её только в своём браузере. **Не публикуйте** ссылку, полный журнал установки, `inputs.json`, файлы авторизации или QR-коды. После входа используйте обычный адрес `https://panel.example.org/profiles`.
+
+Проверки без вывода секретов:
+
+```bash
+sudo grep -Fx '0.16.2-rc.7' /var/lib/pi-web-installer/version /opt/workspace-branding/installed-release
+sudo test -d /opt/pi-web-release-0.16.2-rc.7
+sudo nginx -t
+systemctl is-active nginx pi-nikita.service curvelab-editor.service nikita-notes.socket
+systemctl --failed --no-pager
+sudo docker ps --format '{{.Names}}: {{.Status}}'
+systemctl show -p Id -p ActiveState -p UnitFileState tg-agent.service pi-telegram@dim.service pi-telegram@nikita.service
+```
+
+Ожидаются два контейнера CurveLab `cl-site-c` и `cl-ingress-c`. Три Telegram-юнита должны оставаться `masked` и `inactive`. После перезагрузки повторите проверку служб, затем проверьте в браузере:
+
+| Адрес или действие | Что ожидать |
+|---|---|
+| `panel.example.org/profiles` без авторизации | Доступ закрыт. После входа доступны обе панели, 11 слотов Nikita, 10 Dim и общий Web |
+| Профиль без Telegram | Предусмотренные для него элементы управления видны, но команды, требующие привязки, не выполняются. Show / Hide раскрывает оба поля собственных инструкций |
+| `example.org/nikita/` и `/nikita/data/index.json` | Читатель и 24 публичные записи; постоянные пути сохранены |
+| `editor.example.org/` | Без авторизации `401`, а не пустой сайт. Пароль редактора создаётся отдельно в `/etc/curvelab-editor.env`, это не ключ входа в панель |
+| `pi.example.org/` | Публичная страница. Не размещайте там секреты |
+| `panel.example.org/dots-room/.well-known/openid-configuration` | Метаданные канала; не доказательство подключения внешнего клиента |
+
+## 4. Подключите свою модель
+
+Выполните `sudo -i`, затем `pi`, а в интерфейсе Pi — `/login`. Подключите собственную учётную запись, затем выберите доступную модель в Web. Для первого запроса оставьте Root выключенным. Факт открытия панели не подтверждает, что провайдер примет запрос. Подписка ChatGPT, отдельный API-ключ и доступ к DeepSeek не заменяют друг друга.
+
+`pi-openai status` показывает состояние переключателя. Для второй независимой OAuth-авторизации предусмотрено `pi-openai enroll-plus /путь/к/временному/auth.json`, для выбора — `pi-openai use pro` или `pi-openai use plus`. Не передавайте эти файлы через чат. Платный маршрут `openai-key/gpt-6.3-astra` требует отдельно подготовленного `/etc/credstore/pi-openai-astra.key`. Выбирайте модель с учётом стоимости и того, какие вложения ей будут отправлены.
+
+## 5. Telegram: привязки не равны авторизации
+
+**До первого запуска.** Для Nikita при необходимости создайте собственный обычный файл `/root/pi-web-bindings.json`, владелец root, режим `0600`, без символических ссылок. Укажите только выбранные ключи. Идентификаторы — различные положительные десятичные **строки** без знака, не имена и не URL. Для групп используется модуль полного Telegram peer ID; для `PROJECT_PEER` нужен формат канала с префиксом `100`. Не выдумывайте ID для заполнения пустых полей.
+
+| Ключ | Вкладка |
+|---|---|
+| `OWNER_ID` | `My DM` — владелец, не аккаунт самого клиента Nikita |
+| `PROJECT_PEER`, `LAB_PEER`, `ARRI_PEER` | `Pi Web`, `CurveLab`, `ARRI` |
+| `LC_PEER`, `LAKE_PEER`, `SIMEIZ_PEER`, `SALON_PEER` | `LightCone`, `Soul Lake`, `My Simeiz`, `Salon Niki` |
+| `PERSONAL_DM_ID`, `SECOND_DM_ID` | `Alexey Belykh`, `Olga` — подписи не доказывают личность |
+
+```bash
+curl -fsSL https://dimko33-lang.github.io/pi-web/install.sh | sudo env PI_WEB_DOMAIN=example.org PI_WEB_BINDINGS=/root/pi-web-bindings.json bash
+```
+
+При первом запуске создаются параметры экземпляра. Следующие запуски используют их повторно. Нельзя привязать новый аккаунт простым перезапуском установщика. Слоты Dim не копируют привязки Nikita. Правила проектов, разрешения на отправку и Public Notes проверяются отдельно. На непривязанном экземпляре не включайте воркеры.
+
+**После установки.** Для штатной регистрации нужны собственные Telegram API ID и hash с [my.telegram.org](https://my.telegram.org/apps), доступ к нужным аккаунтам и приватный интерактивный терминал. В `/etc/pi-web-instance/telegram-enroll-expected.json` (root, `0600`) задайте поля `nikita` и `dim` — два разных положительных **целых числа**, ID ожидаемых аккаунтов Telegram. Утилита проверяет оба поля даже при регистрации одного клиента. Если двух проверенных ID нет, не подставляйте вымышленные значения; Web можно использовать независимо.
+
+```bash
+sudo /usr/local/sbin/nikita-telegram-enroll --status
+sudo /usr/local/sbin/nikita-telegram-enroll nikita
+sudo /usr/local/sbin/nikita-telegram-enroll dim
+```
+
+Регистрацию выполняйте только для нужных клиентов. Пока она идёт, все три Telegram-юнита должны оставаться замаскированными и остановленными. Утилита сверяет личность с ожидаемой, не перезаписывает существующую сессию и **не запускает** воркер. Не переносите один и тот же файл сессии на два сервера. Убедитесь в правильности владельца, адресатов, модели, режима ответов и прав **до** снятия маски и запуска нужного юнита. Запускайте только `tg-agent.service` для Nikita и `pi-telegram@dim.service` для Dim, не второй экземпляр Nikita. Установка не отправляет пробное сообщение.
+
+## 6. Дополнительные сервисы и резервирование
+
+- **Notes.** Перед включением Public Notes проверьте аудиторию каждого чата. Не переносите права из чужого экземпляра. Локальные черновики дневника работают без ключа GitHub. Штатный издатель адресован конкретной ветке `notes/nikita` и префиксу `notes/nikita/` проекта Pi Web; он выключен. Для собственного проекта потребуется отдельно согласовать адрес назначения и права записи. Не передавайте ключ от своего репозитория не настроенному для него издателю.
+- **Голос и медиа.** Локальные ресурсы и сетевые провайдеры различаются. Для Gacrux/Charon нужен доступ Google, для видеокружков — свои ключи и разрешённые к использованию материалы Anam или HeyGen. Пустой файл не заменяет ключ. Отдельно проверяйте расходы, согласие и доступность модели.
+- **Backup.** На новом экземпляре возможен `503`, в частности при отсутствии обязательного `LoadCredential` для `anam-key`. В этом случае полноценная копия не создана. Не отключайте валидацию и не заполняйте отсутствующие файлы заглушками. Приватный Backup может включать ключи, сессии, историю и проекты; храните его зашифрованным вне сервера. Проверяйте восстановление на отдельной машине без одновременного запуска клиентов Telegram.
+
+## Если установка прервалась
+
+Сохраните название этапа и обезличенный текст ошибки. При блокировке APT установщик ждёт до пяти минут на вызов. Дождитесь завершения обновлений, не удаляйте lock-файлы. Проверьте диск, DNS и доступность зависимостей. После устранения причины повторите **тот же выпуск и те же параметры**; сверяйте версию загрузчика перед повтором. Завершённые этапы отмечены в `/var/lib/pi-web-installer/`. Не стирайте это состояние и не устанавливайте другой релиз поверх. Для отката сохраните новые частные данные отдельно и верните снимок машины.

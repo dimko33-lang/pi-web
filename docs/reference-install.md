@@ -1,16 +1,59 @@
-# What is in the distribution?
+# Pi Web v0.16.2-rc.7: состав переносимой установки
 
-The distribution is the Nika environment, not a snapshot of someone's work. The implementation of the panel, entry bridge, Telegram transport, per-peer profile/memory handling, role policy, archive readers, media/PDF workers, image, speech/circles, web/science tools, private Save, nginx and systemd services comes from the running application. Ordinary turns and explicit actions have the same permission boundaries. Actual identities, personal instructions, projects, archives and credentials are instance state. See [Ubuntu installation](ubuntu-install.md) for service enrollment.
+[Инструкция для Ubuntu](ubuntu-install.md) · [Релиз](https://github.com/dimko33-lang/pi-web/releases/tag/v0.16.2-rc.7) · [Исходники этой версии](https://github.com/dimko33-lang/pi-web/tree/v0.16.2-rc.7)
 
-| Facility | Distributed implementation | Created on the destination or restored privately |
-|---|---|---|
-| Panel and Telegram | Browser and Telegram workspaces, role and approval checks, native tool registration, profiles, addressing, memory and readers | Accounts, provider grants, peer bindings, access grants, personal labels and prompts, chats and media. Disconnected slots retain their independent controls; private prompts are blank until provided or restored |
-| Publishing and reading | Note and media rendering, protected readers, per-article share checks, two group-scoped static-site mounts | Article bodies, indexes, reader snapshots, magazines, authored pages and attachments |
-| Application development | Bounded CurveLab workspace, Node/Python/Chromium runner, role-gated command broker, dependency proxy, checked release/withdraw/rollback and isolated HTTP ingress | Entire working tree, lockfiles for the user's app, release slots, mutable data, snapshots and designs |
-| Private Save | Authenticated nginx route to the private exporter, private root registry and SQLite staging | Instance archives, including project content that must never be fed into the public packer |
+Задача сборки — воспроизвести действующее приложение после миграции с RUVDS, не переносить личность или доступ владельца. За основу взяты исполняемые файлы, настройки компонентов и маршруты нового сервера, а не содержимое прежнего релиза, старого `main` или приватного Backup. `6c23ef9` — исходная переносимая сборка. В финальном дистрибутиве дополнительно обезличена одна ссылка в трёх представлениях автономного редактора и обновлена документация.
 
-`deployment/source.json` enumerates the reviewed public payload and deployment links; `ownership.json` describes the installation permissions. `platform.json`, `dependencies.json` and `binaries.json` specify platform inputs; npm locks and separate venvs belong to the environment. `deployment/bindings.json` describes typed private inputs. Some internal profile keys retain historical names for store compatibility, not shipped applications or preconfigured people.
+## Как читать архив
 
-`python3 -B tools/prepare.py` checks hashes, ownership inventory and the no-instance-content rules. `--bindings /private/full-inputs.json --stage /private/new-directory` renders an offline tree only. For this command provide all non-derived bindings as strings; the installer can instead generate fresh values and accept private overrides. Do not unpack either form over a running host. Only explicit installation provisions users, ACLs, mounts, private config and units.
+Внутри `pi-web-v0.16.2-rc.7.tar.gz` один корень `pi-web-v0.16.2-rc.7/`. Там 518 обычных файлов, из них 483 в `rootfs/`. Четырнадцать ссылок **описываются** манифестом и создаются при установке, а не распаковываются из tar. Ссылки на системные пути следует интерпретировать внутри целевой машины. Распакованный каталог сам по себе не является готовым корнем ОС.
 
-The public packer takes a reviewed file allowlist from source control, never a live server or a Save. It rejects application worktrees, published site bodies, private reader data, instance databases, archives and other state even if mistakenly listed. Keep entire private projects outside the source repository. A local source test is not a live provider or disaster-recovery test.
+| Источник | Назначение |
+|---|---|
+| `deployment/source.json` | Пути, SHA-256 и ссылки. 386 файлов `exact`, 66 `adapted`, 31 `reference`. Хеш проверяет файл поставки до подстановки параметров экземпляра |
+| `deployment/ownership.json` | Владельцы, группы и режимы. Установщик дополнительно создаёт каталоги и назначает ACL |
+| `deployment/platform.json`, `dependencies.json`, `binaries.json` | Платформа, служебные пользователи, состояния юнитов, пакеты и внешние компоненты. В деревьях Node предусмотрены отдельные lock-файлы |
+| `deployment/bindings.json`, `reference-defaults.json` | Типы входных параметров, начальные каталоги, настройки разговоров и метаданные моделей. Это не готовая конфигурация реальных аккаунтов |
+| `tools/content_boundary.py`, `prepare.py`, `pack_release.py` | Проверка разрешённых путей и публикаций, проверка манифестов и детерминированная упаковка |
+| `tools/install_config.py`, `ubuntu_install.py` | Генерация параметров конкретного сервера, создание приватного состояния, установка зависимостей, TLS, запуск и проверка служб |
+
+## Где искать компоненты после установки
+
+- **Панель.** Браузерный сервер и site-entry находятся в `/srv/pi-workspaces/browser/rootfs/opt/`. Для интерфейса важны также правила nginx и `/opt/workspace-branding/nikita.js`. Название `pi-nikita.service` не означает, что панель работает как Telegram-клиент. У Web собственный пользователь `pi-browser`. Файл рабочего профиля — `pi-web/data/browser-settings.json` в этом дереве.
+- **Профили.** Каталог Nikita передаётся через `PI_WEB_CONVERSATION_PROFILES` из `/etc/pi-web-instance/profile-catalog.env`. Рабочий файл — `/srv/pi-workspaces/nikita/rootfs/opt/pi-web/data/conversation-profiles.json`. У Dim используются `/etc/pi-web-instance/telegram-accounts.json` и `/var/lib/pi-telegram-accounts/dim/panel/data/conversation-profiles.json`. Владелец файлов профилей — `pi-browser`; соответствующие Telegram-воркеры могут читать, а изменения запрашивают через служебный интерфейс. Начальная ревизия нулевая. Пустой текст инструкции не означает выключенный переключатель.
+- **Pi и модели.** `/opt/pi-web-runtime/` содержит исполняемую среду. `/etc/pi-web-instance/model-catalog.json` — общий список 12 моделей. Ссылки из Browser, Nikita и метаданных Telegram ведут в один каталог. `/usr/local/lib/pi-owner-auth/` обслуживает ограниченные запросы авторизации. Служебные команды получения ключей в метаданных не являются самими ключами.
+- **Telegram.** `tg-agent.service` использует `/srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/`; `pi-telegram@dim.service` — `/usr/local/lib/pi-telegram/engine/` с состоянием в `/var/lib/pi-telegram-accounts/dim/state/`. Клиенты не заменяют друг друга. В частности, обработчики `voice-pcm.cjs` различаются. Общие модули контекста и медиа не объединяют сессии. Реестр, права и ожидаемая личность проверяются отдельно.
+- **Инструменты.** Реестр и политика в `/usr/local/lib/pi-tools/` участвуют в выборе доступных инструментов. Веб-воркер использует Chromium, научные задачи — изолированный раннер. Есть отдельные компоненты изображений, распознавания речи, синтеза и видеокружков. Установка библиотек не выдаёт доступа к платным API.
+- **Рабочая копия Никиты.** `/srv/nikita-projects/nikita/` находится на собственном ext4-томе. Для разработки создаётся локальная Git-копия с автономной тестовой конфигурацией. Она не содержит серверную сессию. Правка или коммит в рабочей копии не меняют работающий сервис. Старый механизм переключения поколений Develop в установку не возвращается.
+- **CurveLab.** `/opt/curvelab-editor/` — автономная версия. `/srv/nikita-projects/curvelab/release-c/` — отдельная опубликованная версия с собственными файлами сервера и примерами. `/srv/nikita-projects/curvelab/work/` формируется отдельно, а `live-data/data/` используется для изменяемых данных. Публикация обслуживается контейнерами `cl-site-c` и `cl-ingress-c` через `/etc/curvelab-route/c/http.sock`. Наличие приложения не снимает авторизацию. В новом экземпляре нет сохранённых сцен владельца, архива правок или его проектных полномочий.
+- **Notes.** В `/var/lib/nikita-publications/` ровно 24 документа и два индекса, в том числе очищенный индекс для владельца. Проверяются совпадение ID, заголовков, дат и путей, отсутствие дополнительных полей, хеши и отсутствие неучтённых документов. 16 публикаций сверяются с `/etc/pi-web-instance/public-notes.json`, ещё 8 — с записью о публичности. Персональные ссылки чтения и закрытая часть каталога не входят в пакет. Наличие открытых статей не разрешает экспорт новых переписок.
+- **Дневник.** Локальный сокет `/run/nikita-notes.sock` обслуживает операции с черновиками. Публикация в Git — отдельная служба со своей авторизацией. Ветка и формат `notes/nikita/<имя>/README.md` сохранены. Сборка не читает историю частных черновиков и не выполняет push в эту ветку.
+- **Dots.** Создаёт собственные ключи и базы на целевой машине. Обмен с воркером доступен, `DOTS_ROOM_PUBLICATION=0`. Нельзя вывести разрешение на Telegram-публикацию из доступности OIDC-метаданных.
+- **Backup.** `/usr/local/lib/nikita-home-save.py` и `/usr/local/lib/nikita-backup/` работают с приватным реестром `/etc/nikita-home-save/projects.json` и проверяют обязательные данные. Экспорт может содержать сессии, рабочие проекты и пароли. Это не вход публичного сборщика. При отсутствии обязательных credentials экспорт блокируется; `503` не является подтверждением созданной копии.
+
+## Воспроизводимая проверка
+
+В чистом каталоге исходников **тега**, не на работающем сервере:
+
+```bash
+python3 -B tools/prepare.py
+python3 -B tools/ubuntu_install.py --plan
+python3 -B tools/pack_release.py ../pi-web-v0.16.2-rc.7.tar.gz
+```
+
+Назначение для упаковки должно отсутствовать. Сборщик берёт только явный перечень файлов, фиксирует порядок и время tar/gzip и записывает соседний `.sha256`. Не используйте `tar` всего репозитория вместо `pack_release.py`. Для сравнения контрольной суммы используйте версию Python и zlib, совместимую со средой сборки. Файл SHA-256 и описание выпуска находятся снаружи архива. `docs/install.sh` и посадочная страница также не входят в него: переключение загрузчика не меняет дистрибутив.
+
+`prepare.py --bindings /private/full-inputs.json --stage /private/new-directory` только визуализирует дерево для отдельного экземпляра. Для этой проверки нужен полный набор входов схемы, в отличие от необязательного частичного `PI_WEB_BINDINGS` установщика. Ни это дерево, ни `/var/lib/pi-web-installer/` не должны оказаться в Git.
+
+Проверить контракт Pi без авторизации провайдера можно с Node 22.23.4 и npm в отдельном временном каталоге:
+
+```bash
+rt=$(mktemp -d)
+cp rootfs/opt/pi-web-runtime/package*.json "$rt/"
+npm ci --prefix "$rt" --ignore-scripts --no-audit --no-fund
+python3 -B tools/test_pi_runtime.py "$rt/node_modules/.bin/pi"
+```
+
+`tools/test_notes.py` использует временный Git, `tools/test_web_read.py` — страницы в памяти. `tools/panel-smoke.py --installed-test` предназначен **исключительно для изолированной тестовой машины** с `piweb.test`, пустыми привязками и установленным Playwright. Он выполняет настоящий вход, взаимодействует с интерфейсом и проверяет отказы сервера. Не запускайте его на личном или рабочем сервере.
+
+Успех этих проверок не подтверждает выдачу публичного сертификата, подключение Telegram, качество ответов моделей, выполнение платных запросов, публикацию наружу и восстановление рабочего Backup. Для этих проверок нужны отдельный план и собственные разрешения владельца.

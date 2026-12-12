@@ -423,8 +423,8 @@
     },
     "opt/curvelab-editor/project/curvelab.html": {
       "mode": "0644",
-      "sha256": "4cd3441e457f16169f7412f11f29fe35af1f3fd4f81f76e4148747db61377a2d",
-      "source": "exact"
+      "sha256": "9e2ca954aadd1b48570cabb59c80d745b6ea8bee526d6e329031d0d5d48a7573",
+      "source": "adapted"
     },
     "opt/curvelab-editor/public/editor/camera.js": {
       "mode": "0644",
@@ -448,8 +448,8 @@
     },
     "opt/curvelab-editor/public/loopform.html": {
       "mode": "0644",
-      "sha256": "009141fbb9635a8ab6ec7cab25d9f03e45f06303e10ce714bbde090f9dd7dac4",
-      "source": "exact"
+      "sha256": "315f416f2804c517963dd07993ffcbea92b9c15896f488dbce9149a11e6abddf",
+      "source": "adapted"
     },
     "opt/curvelab-editor/public/presence.js": {
       "mode": "0644",
@@ -458,8 +458,8 @@
     },
     "opt/curvelab-editor/public/shell.html": {
       "mode": "0644",
-      "sha256": "38c1512fdeb24d1f9f70d5fc0a0b752b4f585a53314cb9c42e1de348a286a60b",
-      "source": "exact"
+      "sha256": "a535e7d3b3a599d1a4bb638dcfe6c3092d5adea2241c1a4b26cab4904472db59",
+      "source": "adapted"
     },
     "opt/curvelab-editor/server/editor-auth.ts": {
       "mode": "0644",
