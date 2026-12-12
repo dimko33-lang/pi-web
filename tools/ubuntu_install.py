@@ -42,7 +42,8 @@ def preflight():
     if shutil.disk_usage('/').free<18*1024**3:raise ValueError('At least 18 GiB free on the root volume required')
     reserved=[RELEASE,CL,SHARED_LIB,'/srv/pi-workspaces','/srv/nikita-projects','/root/PiWebRuntime','/etc/nginx','/etc/letsencrypt','/etc/pi-web-instance','/usr/local/bin/node','/usr/local/bin/pi','/var/lib/docker','/etc/curvelab-editor.env']
     manifest=load(META/'source.json');reserved += ['/'+k.split('/')[0]+'/'+k.split('/')[1] for k in manifest['files'] if k.startswith('opt/') and '@@' not in k];reserved+=['/opt/node22','/opt/nikita-web-venv','/opt/nikita-web-browsers','/opt/pi-browsers'];reserved+=['/'+k for k in (*manifest['files'],*manifest['links']) if '@@' not in k]
-    reserved += ['/opt/nikita-dots-pilot','/opt/curvelab-editor','/etc/tmpfiles.d/nikita-owner-json.conf']
+    reserved += ['/opt/nikita-dots-pilot','/opt/curvelab-editor','/etc/tmpfiles.d/nikita-owner-json.conf',
+                 '/etc/tmpfiles.d/pi-curvelab-web.conf','/usr/local/lib/pi-curvelab','/usr/local/lib/pi-project-storage.py']
     reserved += ['/var/lib/pi-telegram-accounts','/usr/local/lib/pi-telegram','/usr/local/lib/pi-owner-auth','/var/lib/curvelab-sandbox','/var/lib/pi-browser-admin','/var/lib/nikita-home-save','/etc/pi-web-speech','/opt/nikita-circle-reserve','/etc/curvelab-route','/var/lib/nikita-publications','/var/lib/nikita-salon-history','/var/lib/nikita-salon-piwep','/var/lib/nikita-science','/var/lib/nikita-image']
     reserved += [str(p) for pattern in ('/opt/pi-web-*','/var/lib/nikita-*','/var/www/pi-web-*','/home/*/PiWebRuntime','/etc/systemd/system/*nikita*','/etc/systemd/system/pi-web-*') for p in P('/').glob(pattern[1:])]
     collisions=sorted(set(p for p in reserved if os.path.lexists(p)))
@@ -132,8 +133,8 @@ def init_state(cfg):
     for n in ('var/lib/nikita-publications','var/www/pi-web-public','srv/nikita-projects/arri/public'):directory('/'+n,0o755,'pi-nikita','pi-nikita')
     for k in ('ARRI_PEER','PROJECT_PEER'):
         if cfg['bindings'][k]:directory(TG+'/workspaces/'+cfg['bindings'][k]+'/site',0o700,'pi-nikita','pi-nikita')
-    write('/etc/tmpfiles.d/nikita-owner-json.conf','d /run/nikita-owner-json 2750 pi-browser pi-nikita -\n',0o644)
-    run('systemd-tmpfiles','--create','/etc/tmpfiles.d/nikita-owner-json.conf','/etc/tmpfiles.d/pi-tg-panel-dim.conf')
+    run('systemd-tmpfiles','--create','/etc/tmpfiles.d/nikita-owner-json.conf','/etc/tmpfiles.d/pi-tg-panel-dim.conf',
+        '/etc/tmpfiles.d/pi-curvelab-web.conf')
     dim='/var/lib/pi-telegram-accounts/dim';du='pi-tg-dim';ds=dim+'/state';dp=dim+'/panel';common=P('/usr/local/lib/pi-telegram');engine=common/'engine'
     for p in ['/var/lib/pi-telegram-accounts',dim,dp]:directory(p,0o711)
     for p in [ds,ds+'/home',ds+'/home/.pi',ds+'/home/.pi/agent',ds+'/users',ds+'/workspaces']:directory(p,0o700,du,du)

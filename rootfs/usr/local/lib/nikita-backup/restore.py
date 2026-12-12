@@ -301,14 +301,9 @@ def restore_curvelab_slot():
         run(*detached, '--name', relay, '--network', 'container:' + site, '--memory', '128m', '--cpus', '0.5', *common,
             '-v', str(path) + ':/ingress', '-v', '/usr/local/lib/curvelab-http-relay.cjs:/relay.cjs:ro', image, 'node', '/relay.cjs')
         created.append(relay)
-        import time
-        for _ in range(25):
-            r = subprocess.run(['curl', '--max-time', '1', '-s', '--unix-socket', str(path / 'http.sock'),
-                                '-o', '/dev/null', '-w', '%{http_code}', 'http://localhost/'], stdout=subprocess.PIPE)
-            if r.stdout == (b'410' if offline else b'200'):
-                return
-            time.sleep(.2)
-        raise RuntimeError('restored CurveLab slot did not become ready')
+        import runpy
+        health = runpy.run_path('/usr/local/lib/curvelab-release.py')['health']
+        health(slot, 410 if offline else 200)
     except BaseException:
         for box in reversed(created):
             subprocess.run(['docker', 'rm', '-f', box], check=False)
@@ -340,6 +335,7 @@ def apply(base, manifest, recovery, rt, compatible):
     node_recipes(rt)
     docker_recipes(base, rt)
     project_runtime_files()
+    run('systemd-tmpfiles', '--create', '/etc/tmpfiles.d/nikita-owner-json.conf', '/etc/tmpfiles.d/pi-curvelab-web.conf')
     restore_curvelab_slot()
     run('systemctl', 'daemon-reload')
     print('Runtime restored. Follow RESTORE.md for TLS/DNS, writer fencing and explicit activation. No Telegram or MCP worker was started by restore.py.')

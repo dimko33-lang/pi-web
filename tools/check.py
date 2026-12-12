@@ -39,7 +39,7 @@ def check(d,schema,manifest):
     tg=d/'srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent'; panel=d/'srv/pi-workspaces/browser/rootfs/opt/pi-web'
     for f in d.rglob('*.py'):ast.parse(f.read_bytes(),str(f))
     for f in d.rglob('*.json'):json.loads(f.read_bytes())
-    for f in [*tg.glob('media-decoder/*.cjs'),*tg.glob('mathrender/*.js'),*panel.glob('public/*.js'),*d.glob('usr/local/lib/*.cjs'),*d.glob('srv/pi-workspaces/browser/rootfs/opt/site-entry/*.mjs')]:subprocess.run(['node','--check',str(f)],check=True,stdout=subprocess.DEVNULL)
+    for f in [*tg.glob('media-decoder/*.cjs'),*tg.glob('mathrender/*.js'),*panel.glob('public/*.js'),*d.glob('usr/local/lib/*.cjs'),*d.glob('usr/local/lib/pi-curvelab/*.mjs'),*d.glob('srv/pi-workspaces/browser/rootfs/opt/site-entry/*.mjs')]:subprocess.run(['node','--check',str(f)],check=True,stdout=subprocess.DEVNULL)
     for f in [panel/'start.sh',*d.glob('usr/local/sbin/nikita-tg-*')]:subprocess.run(['bash','-n',str(f)],check=True)
     for n in manifest['links']:
         assert (d/n).is_symlink() and (d/n).resolve().is_relative_to(d)
@@ -90,6 +90,14 @@ def check(d,schema,manifest):
     assert 'telegram_react' in tools('telegram_message')
     assert 'chat_ideas' in tools('telegram_pin')
     dim=runpy.run_path(str(d/'usr/local/lib/pi-telegram/engine/tool_policy.py'))
+    access=runpy.run_path(str(tg/'room_access.py'))
+    from types import SimpleNamespace
+    grant={'curvelab_chat':lab,'curvelab_users':[owner,owner+1]}
+    scope=access['room_scope']
+    with patch.object(Path,'lstat',return_value=SimpleNamespace(st_mode=0o100644,st_uid=0,st_size=128)), patch.object(Path,'read_text',return_value=json.dumps(grant)):
+        for actor,ideas,expected in [(owner,'edit',True),(owner+1,'edit',True),(owner+2,'edit',False),(owner,'read',False),(owner+1,'read',False)]:
+            ctx=dict(uid=-lab,channel=True,actor_id=actor,group_ideas=ideas,image_target=dict(reply_to=1,chat_id=lab))
+            assert (scope(ctx,owner=owner,piweb=public,curvelab=lab)=='curvelab')==expected
     assert 'chat_ideas' not in dim['tools_for']('guest') and 'telegram_react' not in dim['tools_for']('guest')
     # Name-addressing uses Telethon and is exercised with the installed pinned venv.
     circle=runpy.run_path(str(tg/'circle_command.py'))

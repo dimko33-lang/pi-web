@@ -1,5 +1,6 @@
 """Fixed-target release operations. Repository code runs only in the project container."""
-import os,re,secrets,shutil,subprocess,tempfile,time
+import http.client,os,re,secrets,shutil,socket,subprocess,tempfile,time
+from urllib.parse import quote
 from pathlib import Path
 BASE=Path('/srv/nikita-projects/curvelab'); WORK=BASE/'work'; ROUTES=Path('/etc/curvelab-route'); IMAGE='curvelab-project-runtime:stage'; D='/usr/bin/docker'
 def call(args,check=True):return subprocess.run(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=28,check=check)
@@ -27,23 +28,69 @@ def diagnostic(stderr):
     return (useful or lines or ['none'])[0][:112]
 
 
-def health(slot,expected,*,socket_path=None,site=None,relay=None):
-    unix=[] if slot=='original' else ['--unix-socket',str(socket_path or ROUTES/slot/'http.sock')]
-    target='http://127.0.0.1:5080/' if not unix else 'http://localhost/'
-    status='no response'; stderr=b''
+def current_slot():
+    route = (ROUTES/'upstream.conf').read_text().strip()
+    for slot in ('original','a','b','c'):
+        if route == 'proxy_pass '+url(slot)+';':
+            return slot
+    raise ValueError('Unexpected routing configuration')
+
+
+def editor_get(endpoint, path='/', session=None):
+    # Only the local ingress, never a caller URL or a redirected destination. No argv or logs.
+    conn = http.client.HTTPConnection('127.0.0.1', 5080, timeout=2)
+    try:
+        if endpoint:
+            conn.sock = socket.socket(socket.AF_UNIX)
+            conn.sock.settimeout(2)
+            conn.sock.connect(str(endpoint))
+        headers = {'Cookie':'curvelab_editor_session='+session} if session else {}
+        conn.request('GET', path, headers=headers)
+        with conn.getresponse() as response:
+            return response.status, response.headers, response.read(2*1024*1024)
+    finally:
+        conn.close()
+
+
+def health(slot, expected, *, socket_path=None, password=None, for_preview=False):
+    """The signed session stays inside the trusted runner. A 401 alone is not success."""
+    endpoint = None if slot == 'original' else (socket_path or ROUTES/slot/'http.sock')
+    failure = 'no response'
     for _ in range(30):
-        r=call(['/usr/bin/curl','--max-time','1','-sS','-o','/dev/null','-w','%{http_code}',*unix,target],False)
-        if r.returncode==0 and r.stdout==str(expected).encode():return
-        status=r.stdout.decode() if re.fullmatch(rb'[1-5][0-9]{2}',r.stdout) else 'no response'
-        stderr=r.stderr
-        time.sleep(.2)
-    if site:
-        for name in (site,relay):
-            logs=call([D,'logs','--tail','12',name],False)
-            if logs.returncode==0 and logs.stderr.strip():
-                stderr=logs.stderr
+        try:
+            status, _, _ = editor_get(endpoint)
+            if expected == 410 and status == 410:
+                return
+            failure = f'anonymous HTTP {status}'
+            if expected == 200 and status == 401:
                 break
-    raise ValueError(f'Candidate unhealthy; live route unchanged. Probe {target} ({"Unix socket; " if unix else ""}HTTP {status}, expected {expected}); stderr: {diagnostic(stderr)}')
+        except (OSError, http.client.HTTPException):
+            pass
+        time.sleep(.2)
+    else:
+        raise ValueError('CurveLab not ready: '+failure)
+    try:
+        if password is None:
+            if slot == 'check':
+                raise ValueError('missing isolated credentials')
+            password = next(line.partition('=')[2] for line in Path('/etc/curvelab-editor.env').read_text().splitlines()
+                            if line.startswith('EDITOR_PASSWORD='))
+        if not password:
+            raise ValueError('missing editor credentials')
+        code, headers, _ = editor_get(endpoint, '/?key='+quote(password, safe=''))
+        token = re.match(r'curvelab_editor_session=(\d+\.[0-9a-f]{64});', headers.get('Set-Cookie',''))
+        if code != 303 or headers.get('Location') != '/' or not token:
+            raise ValueError('login rejected')
+        session = token.group(1)
+        code, headers, html = editor_get(endpoint, session=session)
+        if (code != 200 or headers.get_content_type() != 'text/html' or
+                b'id="canvas"' not in html or b'id="btnMenu"' not in html):
+            raise ValueError('invalid editor page')
+        if for_preview:
+            return session
+    except Exception:
+        # Never pass an HTTP exception, URL, response body or candidate logs to the caller.
+        raise ValueError('CurveLab anonymous HTTP 401; authenticated editor verification failed') from None
 
 
 def copy_work(target):
@@ -70,17 +117,20 @@ def check_candidate():
                 '--pids-limit=128','--log-opt=max-size=1m','--log-opt=max-file=1','--tmpfs=/tmp:mode=1777,size=64m']
         try:
             copy_work(source)
+            password = secrets.token_hex(24)
+            credentials = root/'check.env'
+            credentials.write_text('EDITOR_PASSWORD='+password+'\nEDITOR_PUBLIC_VIEW=0\n')
             call([D,'run','-d','--pull=never','--name',site,'--network=none','--memory=640m','--cpus=1.5',*common,
                   '-v',str(source)+':/project:ro',
                   '--tmpfs=/project/data:uid=1000,gid=1000,mode=0700,size=16m',
-                  '-e','EDITOR_PASSWORD='+secrets.token_hex(24),'-e','EDITOR_PUBLIC_VIEW=1',
+                  '--env-file',str(credentials),
                   '-e','PORT=5080','-e','EDITOR_BASE_PATH=/','-e','HOME=/tmp','-w','/project',IMAGE,
                   'timeout','-k','2s','90s','npm','start'])
             call([D,'run','-d','--pull=never','--name',relay,'--network=container:'+site,'--memory=128m','--cpus=0.5',*common,
                   '-v',str(path)+':/ingress','-v','/usr/local/lib/curvelab-http-relay.cjs:/relay.cjs:ro',
                   IMAGE,'timeout','-k','2s','90s','node','/relay.cjs'])
-            health('check',200,socket_path=path/'http.sock',site=site,relay=relay)
-            return {'candidate':'healthy','published':False,'probe':'http://localhost/ (private Unix socket)','http_status':200}
+            health('check',200,socket_path=path/'http.sock',password=password)
+            return {'candidate':'healthy','published':False,'probe':'private Unix socket','anonymous_status':401,'http_status':200,'editor_verified':True}
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as error:
             raise ValueError('Candidate start failed; live route unchanged. Probe http://localhost/ (Unix socket; HTTP not reached); stderr: '+diagnostic(error.stderr or type(error).__name__)) from None
         finally:
@@ -89,8 +139,7 @@ def check_candidate():
 def release(action):
     if not os.path.ismount(BASE):raise ValueError('Project volume not mounted')
     if action=='check':return check_candidate()
-    route=(ROUTES/'upstream.conf').read_text().strip();current=next((s for s in ['original','a','b','c'] if route=='proxy_pass '+url(s)+';'),None)
-    if current is None:raise ValueError('Unexpected routing configuration')
+    current=current_slot()
     prev=ROUTES/'previous';previous=prev.read_text().strip() if prev.exists() else 'original'
     if action=='rollback':
         if previous not in ('original','a','b','c') or previous==current:raise ValueError('No previous release')
@@ -108,7 +157,7 @@ def release(action):
     else:args+=['--env-file','/etc/curvelab-editor.env','-e','HOME=/tmp','-w','/project','-v',str(release_dir)+':/project:ro','-v',str(data)+':/project/data',IMAGE,'npm','start']
     try:
         call(args);path=ROUTES/slot;path.mkdir(exist_ok=True);os.chown(path,1000,1000);path.chmod(0o755)
-        call([D,'run','-d','--name',relay,'--network','container:'+site,'--memory','128m','--cpus','0.5',*common,'-v',str(path)+':/ingress','-v','/usr/local/lib/curvelab-http-relay.cjs:/relay.cjs:ro',IMAGE,'node','/relay.cjs']);health(slot,410 if action=='withdraw' else 200,site=site,relay=relay)
+        call([D,'run','-d','--name',relay,'--network','container:'+site,'--memory','128m','--cpus','0.5',*common,'-v',str(path)+':/ingress','-v','/usr/local/lib/curvelab-http-relay.cjs:/relay.cjs:ro',IMAGE,'node','/relay.cjs']);health(slot,410 if action=='withdraw' else 200)
         toggle(slot)
     except Exception:
         for name in (relay,site):call([D,'rm','-f',name],False)

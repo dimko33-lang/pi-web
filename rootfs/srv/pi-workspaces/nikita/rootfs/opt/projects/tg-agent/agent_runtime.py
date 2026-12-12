@@ -880,18 +880,22 @@ class Runtime:
                 ctx['file_delivery_uncertain'] = True
             return result
         if action == 'browser':
-            workspace = params.get('target') == 'workspace'
-            if workspace:
+            scoped = params.get('target') in ('workspace', 'published')
+            if scoped:
                 if params.get('operation') != 'screenshot' or not self.browser_workspace_allowed(ctx):
                     raise ValueError('A current project grant is required for worktree previews')
+                published = params['target'] == 'published'
+                if published and (web or set(params) - {'operation','target','width','height'}):
+                    raise ValueError('Published CurveLab is a fixed read-only Telegram preview')
                 spec = {k:v for k,v in params.items() if k not in ('operation','target')}
-                result = await self.project_request({'curvelab_preview':{'target':'curvelab',**spec}}, timeout=127, limit=970000, cancel=ctx['image_cancel'])
+                spec['target'] = 'published' if published else 'curvelab'
+                result = await self.project_request({'curvelab_preview':spec}, timeout=127, limit=970000, cancel=ctx['image_cancel'])
             else:
                 if 'target' in params:
                     raise ValueError('Only a public URL is available outside authorized preview scopes')
                 result = await self.project_request({**params,'action':'browser'}, address='/run/nikita-web/worker.sock',
                     timeout=55, limit=1_000_001, cancel=ctx['image_cancel'])
-            if ctx['image_cancel'].is_set() or (workspace and not self.browser_workspace_allowed(ctx)):
+            if ctx['image_cancel'].is_set() or (scoped and not self.browser_workspace_allowed(ctx)):
                 raise ValueError('The browser scope ended or access expired')
             if 'data' in result and (web or ctx.get('file_delivery')):
                 result['artifactId'] = remember_artifact(ctx, result)

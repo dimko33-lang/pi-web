@@ -131,6 +131,8 @@
 !/rootfs/etc/systemd/system/tg-agent.service.d/71-fresh-telegram-app.conf
 !/rootfs/etc/systemd/system/tg-agent.service.d/75-curvelab-web.conf
 !/rootfs/etc/systemd/system/var-lib-nikita\\x2dscience-work.mount
+!/rootfs/etc/tmpfiles.d/nikita-owner-json.conf
+!/rootfs/etc/tmpfiles.d/pi-curvelab-web.conf
 !/rootfs/etc/tmpfiles.d/pi-tg-panel-dim.conf
 !/rootfs/opt/curvelab-editor/package-lock.json
 !/rootfs/opt/curvelab-editor/package.json
@@ -393,6 +395,9 @@
 !/rootfs/usr/local/lib/nikita-history-view.py
 !/rootfs/usr/local/lib/nikita-home-save.py
 !/rootfs/usr/local/lib/nikita-notes-publisher/notes_publisher.py
+!/rootfs/usr/local/lib/pi-curvelab/preview.mjs
+!/rootfs/usr/local/lib/pi-curvelab/preview.py
+!/rootfs/usr/local/lib/pi-project-storage.py
 !/rootfs/usr/local/lib/pi-nikita-notes/extension.ts
 !/rootfs/usr/local/lib/pi-nikita-notes/media.py
 !/rootfs/usr/local/lib/pi-nikita-notes/publisher.py

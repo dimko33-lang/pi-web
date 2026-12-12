@@ -91,7 +91,7 @@
     "managed-projects": ["srv/nikita-projects"],
     "routing": ["etc/nginx/conf.d", "etc/nginx/sites-available", "etc/nginx/sites-enabled", "etc/nginx/snippets", "etc/nginx/nginx.conf"],
     "maintenance": ["etc/polkit-1/rules.d/49-nikita-maintenance.rules", "usr/local/lib/nikita-home-save.py", "usr/local/lib/nikita-backup", "etc/nikita-home-save"],
-    "curvelab-runner": ["etc/curvelab-route", "usr/local/lib/curvelab-relay.cjs", "usr/local/lib/curvelab-http-relay.cjs", "usr/local/lib/curvelab-deps.py", "usr/local/lib/curvelab-release.py", "usr/local/lib/curvelab-runner.py"],
+    "curvelab-runner": ["etc/curvelab-route", "etc/tmpfiles.d/pi-curvelab-web.conf", "etc/tmpfiles.d/nikita-owner-json.conf", "usr/local/lib/pi-curvelab", "usr/local/lib/pi-project-storage.py", "usr/local/lib/curvelab-relay.cjs", "usr/local/lib/curvelab-http-relay.cjs", "usr/local/lib/curvelab-deps.py", "usr/local/lib/curvelab-release.py", "usr/local/lib/curvelab-runner.py"],
     "browser-admin": ["srv/pi-workspaces/browser", "usr/local/sbin/pi-web-launch", "etc/sudoers.d/pi-browser-launch", "var/lib/pi-browser-admin"],
     "telegram-accounts": ["var/lib/pi-telegram-accounts", "etc/pi-web-instance", "usr/local/lib/pi-telegram", "etc/tmpfiles.d/pi-tg-panel-dim.conf"],
     "installed-components": ["usr/local/lib/pi-tools", "usr/local/lib/pi-owner-auth", "usr/local/lib/pi-nikita-notes", "usr/local/lib/nikita-notes-publisher", "usr/local/lib/nikita-history-view.py", "opt/nikita-dots-pilot"]
