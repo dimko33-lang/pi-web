@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { journalFor,sweepTasks } from './server/task-journal.ts';
+import {setSession,pushMessage,deleteMessage,getMessages} from './server/history.ts';
+assert.ok(process.cwd().startsWith(fs.realpathSync('/tmp')+'/pi-recovery-') && !fs.existsSync('data/.research-tasks'));
+const dir=path.join(process.cwd(),'data'),store=path.join(dir,'.research-tasks');
+const p={memory:true,memoryLimit:100,toolsOn:true,model:'fixture',memoryEpoch:'a',memoryResetAt:0};
+let session='first'; setSession(session);
+const launch=(prompt,profile=p,root=false) => {
+  pushMessage('me',prompt);pushMessage('agent','');
+  return journalFor(dir,session,profile,root,prompt,false);
+};
+const start=(item,name='browser',id='a')=>item.observe({type:'tool_execution_start',toolName:name,toolCallId:id,args:{operation:'read',url:'https://example.net/page?auth=never-record',command:'private-shell-arguments'}});
+const end=(item,id='a',text='measurement 77')=>item.observe({type:'tool_execution_end',toolCallId:id,toolName:id==='b'?'bash':'browser',result:{content:[{type:'text',text:JSON.stringify({title:'Daily',url:'https://example.net/page?query=never-record',text})}]}});
+const raw=()=>fs.readdirSync(store,{recursive:true}).map(f=>path.join(store,f)).filter(f=>fs.statSync(f).isFile()).map(f=>fs.readFileSync(f,'utf8')).join('\n');
+const question='Collect public data for the synthetic report';
+let item=await launch('Ordinary conversation');await item.close(true);assert(!fs.existsSync(store));
+assert.equal((await launch('No memory',{...p,memory:false})).observe,undefined);
+assert.equal((await launch('No tools',{...p,toolsOn:false})).observe,undefined);
+item=await launch('Никита, расскажи, что означает слово стоп?');assert(!item.reply);await item.close(true);
+assert(!fs.existsSync(store));
+const guide=(await launch('Никит, напомни заклинания')).reply;
+assert(guide.includes('Никит, команды') && guide.includes('Руководство по обращению со мной') && !guide.includes('видеокружок'));
+assert(guide.includes('М-м? 😊') && guide.includes('кнопкой Stop') && guide.endsWith('Мной — по взаимной договорённости. 🌹'));
+for (const name of ['Никитушка','Никитушка )))','НИКИТУШКА )))','Никитушка😂']) assert.equal((await launch(name)).reply,guide);
+for (const phrase of ['Никита','Никитушка, расскажи сказку','Никитушка, это тебе. 🌹','Никитушка, объясни квантовую запутанность']) {
+  const normal=await launch(phrase);assert(!normal.reply);await normal.close(true);
+}
+assert((await launch('Никита, пауза')).reply.includes('Telegram'));
+assert(!fs.existsSync(store));
+item=await launch(question);
+item.observe({type:'message_update',assistantMessageEvent:{type:'thinking_delta',delta:'not-for-journal'}});
+start(item);start(item,'bash','b');end(item,'b','private-output');end(item);
+await item.close(false);
+const status=(await launch('/tasks')).reply;assert.match(status,/interrupted/);const id=status.slice(0,12);
+assert.match(raw(),/measurement 77/);assert(!/private-output|private-shell-arguments|not-for-journal|never-record|Collect public data/.test(raw()));
+const resume='/resume '+id;
+for(const x of [await launch(resume,{...p,memoryEpoch:'reset'}),await launch(resume,p,true),await launch(resume,{...p,memory:false})])assert(!x.recovery);
+const old=await launch('Никит, продолжай '+id+' )))');assert(old.recovery.includes('measurement 77') && old.recovery.includes(question));
+old.observe({type:'agent_settled'});await old.close(true);assert(!(await launch(resume)).recovery);
+const second=await launch('Another request');start(second);second.stop();await second.close(false);
+assert.match((await launch('/tasks')).reply,/stopped/);assert(!(await launch('/resume')).recovery);
+const third=await launch('Deleted source');const pos=getMessages().length-2;start(third);end(third);await third.close(false);deleteMessage(pos);assert(!(await launch('/resume')).recovery);
+const sealed=await launch('Private tools');start(sealed);end(sealed);start(sealed,'profile_settings','b');await sealed.close(false);assert.match((await launch('/tasks')).reply,/sealed/);
+const other=await launch('Separate scope');start(other);end(other);await other.close(false);
+setSession(session='other');assert(!(await launch('/resume')).recovery);assert(!(await launch('/tasks')).reply.includes(id));await sweepTasks(dir);
+console.log('PASS native Web: real TS + shared helper, public receipts, interruption, controls, private payload rejection, permissions, memory reset, deletion, session isolation');

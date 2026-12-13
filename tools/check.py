@@ -117,8 +117,23 @@ def check(d,schema,manifest):
     for f in d.rglob('*'):
         if f.is_file() and not f.is_symlink():assert not re.search(rb'@@[A-Z][A-Z_0-9]*@@',f.read_bytes()),f
     card=(d/'var/www/pi-web-card/home.html').read_text();csp=(ng/'sites-available/dimko33-reader').read_text()
-    # The card is intentionally unchanged when the installer moves to a new pin.
-    assert '/releases/tag/v0.16.2-rc.6">v0.16.2-rc.6 · Release notes</a>' in card
+    from install_config import VERSION
+    notes=f'https://github.com/dimko33-lang/pi-web/blob/v{VERSION}/README.md#что-нового-в-этом-выпуске'
+    assert f'href="{notes}">v{VERSION} · Release notes</a>' in card
+    assert f'/blob/v{VERSION}/docs/ubuntu-install.md' in card
+    assert 'location = /install { return 302 https://dimko33-lang.github.io/pi-web/install.sh; }' in csp
+    assert 'PiWebRuntime' not in card and '/uninstall.sh' not in card
+    assert '/home.html landing;' in (ng/'conf.d/nikita-salon-access.conf').read_text()
+    assert 'curl -fsSL https://dimko33-lang.github.io/pi-web/install.sh | bash' in card
+    example=d/'srv/nikita-projects/curvelab/release-c/public/editor/examples'
+    for key,count in [('cathedral',619),('vespers',1612)]:
+        scene=json.loads((example/(key+'.json')).read_bytes())
+        assert len({c['id'] for c in scene['curves']})==len(scene['curves'])==count
+        assert all(len(c[p])==2 for c in scene['curves'] for p in ('p0','c1','c2','p3'))
+    journal=runpy.run_path(str(d/'usr/local/lib/pi-tools/task_memory.py'))
+    help_text=journal['command_help']()
+    assert '\n```text\n'+help_text+'\n```' in (REPO/'README.md').read_text()
+    assert 'Stop' in journal['command_help'](web=True)
     assert re.findall(r'<button\b[^>]*\baria-pressed="true"[^>]*>([^<]+)</button>',card)==['curl']
     assert f'<code id="cmd">curl -fsSL https://{v["SITE_HOST"]}/install | bash</code>' in card
     panel_entry=(ng/'snippets/pi-nikita-site-entry.conf').read_text()

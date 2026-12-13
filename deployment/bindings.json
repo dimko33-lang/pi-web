@@ -5,7 +5,10 @@
   "BOT_HANDLE": "identifier",
   "DEBRI_CHANNEL": "integer",
   "DEBRI_PEER": "integer",
+  "DIARY_OWNER": "identifier",
+  "DIARY_REPO": "identifier",
   "DOTS_HANDLE": "identifier",
+  "EDITOR_PATTERN": "host-regex",
   "EDITOR_HOST": "host",
   "EDITOR_WWW": "host",
   "FORMER_PANEL_HOST": "host",
@@ -26,5 +29,6 @@
   "SALON_PEER": "integer",
   "SIMEIZ_PEER": "integer",
   "SITE_HOST": "host",
+  "SITE_PATTERN": "host-regex",
   "SITE_WWW": "host"
 }

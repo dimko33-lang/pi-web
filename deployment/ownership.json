@@ -145,6 +145,21 @@
       "mode": "0755",
       "user": "root"
     },
+    "opt/curvelab-editor/deploy": {
+      "group": "curvelab-editor",
+      "mode": "0755",
+      "user": "curvelab-editor"
+    },
+    "opt/curvelab-editor/docs": {
+      "group": "curvelab-editor",
+      "mode": "0755",
+      "user": "curvelab-editor"
+    },
+    "opt/curvelab-editor/docs/notes": {
+      "group": "curvelab-editor",
+      "mode": "0755",
+      "user": "curvelab-editor"
+    },
     "opt/curvelab-editor/project": {
       "group": "curvelab-editor",
       "mode": "0755",
@@ -164,6 +179,11 @@
       "group": "root",
       "mode": "0755",
       "user": "root"
+    },
+    "opt/curvelab-editor/tests": {
+      "group": "curvelab-editor",
+      "mode": "0755",
+      "user": "curvelab-editor"
     },
     "opt/nikita-circle-reserve": {
       "group": "root",
@@ -230,6 +250,21 @@
       "mode": "0755",
       "user": "root"
     },
+    "srv/nikita-projects/curvelab/release-c/deploy": {
+      "group": "root",
+      "mode": "0755",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/docs": {
+      "group": "root",
+      "mode": "0755",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/docs/notes": {
+      "group": "root",
+      "mode": "0755",
+      "user": "root"
+    },
     "srv/nikita-projects/curvelab/release-c/project": {
       "group": "root",
       "mode": "0755",
@@ -251,6 +286,11 @@
       "user": "root"
     },
     "srv/nikita-projects/curvelab/release-c/server": {
+      "group": "root",
+      "mode": "0755",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/tests": {
       "group": "root",
       "mode": "0755",
       "user": "root"
@@ -286,6 +326,11 @@
       "user": "root"
     },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/deploy": {
+      "group": "root",
+      "mode": "0755",
+      "user": "root"
+    },
+    "srv/pi-workspaces/browser/rootfs/opt/pi-web/docs": {
       "group": "root",
       "mode": "0755",
       "user": "root"
@@ -952,6 +997,56 @@
       "mode": "0644",
       "user": "root"
     },
+    "opt/curvelab-editor/AGENTS.md": {
+      "group": "curvelab-editor",
+      "mode": "0644",
+      "user": "curvelab-editor"
+    },
+    "opt/curvelab-editor/INSTALL.md": {
+      "group": "curvelab-editor",
+      "mode": "0644",
+      "user": "curvelab-editor"
+    },
+    "opt/curvelab-editor/README.md": {
+      "group": "curvelab-editor",
+      "mode": "0644",
+      "user": "curvelab-editor"
+    },
+    "opt/curvelab-editor/deploy/README.md": {
+      "group": "curvelab-editor",
+      "mode": "0644",
+      "user": "curvelab-editor"
+    },
+    "opt/curvelab-editor/docs/CODE-MAP.md": {
+      "group": "curvelab-editor",
+      "mode": "0644",
+      "user": "curvelab-editor"
+    },
+    "opt/curvelab-editor/docs/EDITOR-AUDIT.md": {
+      "group": "curvelab-editor",
+      "mode": "0644",
+      "user": "curvelab-editor"
+    },
+    "opt/curvelab-editor/docs/notes/camera.md": {
+      "group": "curvelab-editor",
+      "mode": "0644",
+      "user": "curvelab-editor"
+    },
+    "opt/curvelab-editor/docs/notes/collaboration.md": {
+      "group": "curvelab-editor",
+      "mode": "0644",
+      "user": "curvelab-editor"
+    },
+    "opt/curvelab-editor/docs/notes/editor.md": {
+      "group": "curvelab-editor",
+      "mode": "0644",
+      "user": "curvelab-editor"
+    },
+    "opt/curvelab-editor/docs/notes/selection.md": {
+      "group": "curvelab-editor",
+      "mode": "0644",
+      "user": "curvelab-editor"
+    },
     "opt/curvelab-editor/package-lock.json": {
       "group": "root",
       "mode": "0644",
@@ -1017,6 +1112,31 @@
       "mode": "0644",
       "user": "root"
     },
+    "opt/curvelab-editor/tests/camera.cjs": {
+      "group": "curvelab-editor",
+      "mode": "0644",
+      "user": "curvelab-editor"
+    },
+    "opt/curvelab-editor/tests/chrome-browser.mjs": {
+      "group": "curvelab-editor",
+      "mode": "0644",
+      "user": "curvelab-editor"
+    },
+    "opt/curvelab-editor/tests/editor-audit.mjs": {
+      "group": "curvelab-editor",
+      "mode": "0644",
+      "user": "curvelab-editor"
+    },
+    "opt/curvelab-editor/tests/geometry-regressions.cjs": {
+      "group": "curvelab-editor",
+      "mode": "0644",
+      "user": "curvelab-editor"
+    },
+    "opt/curvelab-editor/tests/standalone.mjs": {
+      "group": "curvelab-editor",
+      "mode": "0644",
+      "user": "curvelab-editor"
+    },
     "opt/nikita-circle-reserve/circle_match.py": {
       "group": "root",
       "mode": "0644",
@@ -1052,7 +1172,22 @@
       "mode": "0644",
       "user": "root"
     },
+    "opt/nikita-dots-pilot/channel/channel.test.mjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "opt/nikita-dots-pilot/channel/dots-chats.mjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "opt/nikita-dots-pilot/channel/exchange.mjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "opt/nikita-dots-pilot/channel/exchange.test.mjs": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -1063,6 +1198,11 @@
       "user": "root"
     },
     "opt/nikita-dots-pilot/channel/room-bot.mjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "opt/nikita-dots-pilot/channel/room-bot.test.mjs": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -1197,6 +1337,56 @@
       "mode": "0644",
       "user": "root"
     },
+    "srv/nikita-projects/curvelab/release-c/AGENTS.md": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/INSTALL.md": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/README.md": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/deploy/README.md": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/docs/CODE-MAP.md": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/docs/EDITOR-AUDIT.md": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/docs/notes/camera.md": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/docs/notes/collaboration.md": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/docs/notes/editor.md": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/docs/notes/selection.md": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "srv/nikita-projects/curvelab/release-c/package-lock.json": {
       "group": "root",
       "mode": "0644",
@@ -1227,6 +1417,21 @@
       "mode": "0644",
       "user": "root"
     },
+    "srv/nikita-projects/curvelab/release-c/public/editor/examples/cathedral.json": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/public/editor/examples/cathedral.png": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/public/editor/examples/cathedral.svg": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "srv/nikita-projects/curvelab/release-c/public/editor/examples/gravitational-lens.json": {
       "group": "root",
       "mode": "0644",
@@ -1252,12 +1457,52 @@
       "mode": "0644",
       "user": "root"
     },
+    "srv/nikita-projects/curvelab/release-c/public/editor/examples/vespers-A.svg": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/public/editor/examples/vespers-B.svg": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/public/editor/examples/vespers.js": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/public/editor/examples/vespers.json": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "srv/nikita-projects/curvelab/release-c/public/editor/examples/vira.json": {
       "group": "root",
       "mode": "0644",
       "user": "root"
     },
     "srv/nikita-projects/curvelab/release-c/public/editor/examples/vira.svg": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/public/editor/glass-curves.js": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/public/editor/light-panel.css": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/public/editor/light-panel.js": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/public/editor/light-theatre.js": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -1307,6 +1552,76 @@
       "mode": "0644",
       "user": "root"
     },
+    "srv/nikita-projects/curvelab/release-c/tests/build-cathedral.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/tests/build-glass.cjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/tests/camera.cjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/tests/chrome-browser.mjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/tests/dependent-curves.cjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/tests/editor-audit.mjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/tests/geometry-regressions.cjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/tests/lens-browser.mjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/tests/light-browser.mjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/tests/night-optics-browser.mjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/tests/optics.cjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/tests/standalone.mjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/tests/tidal-browser.mjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/nikita-projects/curvelab/release-c/tests/vira-browser.mjs": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "srv/nikita-projects/curvelab/runner-build/Dockerfile": {
       "group": "root",
       "mode": "0600",
@@ -1322,12 +1637,32 @@
       "mode": "0600",
       "user": "root"
     },
+    "srv/pi-workspaces/browser/rootfs/opt/pi-web/AGENTS.md": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/INTERACTIVE-CARDS.md": {
       "group": "root",
       "mode": "0644",
       "user": "root"
     },
+    "srv/pi-workspaces/browser/rootfs/opt/pi-web/README.md": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/pi-workspaces/browser/rootfs/opt/pi-web/RESTORE.md": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/deploy/pi-web.service": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "srv/pi-workspaces/browser/rootfs/opt/pi-web/docs/recovery.md": {
       "group": "root",
       "mode": "0644",
       "user": "root"
@@ -1762,6 +2097,11 @@
       "mode": "0644",
       "user": "root"
     },
+    "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/task-journal.ts": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
     "srv/pi-workspaces/browser/rootfs/opt/pi-web/server/tool-environment.ts": {
       "group": "root",
       "mode": "0644",
@@ -1978,6 +2318,11 @@
       "user": "pi-nikita"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/conversation_profiles.py": {
+      "group": "pi-nikita",
+      "mode": "0600",
+      "user": "pi-nikita"
+    },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/curve_memory.py": {
       "group": "pi-nikita",
       "mode": "0600",
       "user": "pi-nikita"
@@ -2668,6 +3013,16 @@
       "user": "root"
     },
     "usr/local/lib/pi-tools/registry_artifact.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-tools/task_memory.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-tools/task_web.py": {
       "group": "root",
       "mode": "0644",
       "user": "root"

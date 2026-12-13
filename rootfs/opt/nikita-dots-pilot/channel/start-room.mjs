@@ -4,6 +4,7 @@ import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { createChannel, LINE } from './channel.mjs';
 import { roomWorker } from './room-worker.mjs';
 import { loadRoomBot } from './room-bot.mjs';
+import { loadDotsChats } from './dots-chats.mjs';
 
 const dir=process.env.STATE_DIRECTORY, run=process.env.RUNTIME_DIRECTORY;
 const origin=process.env.PILOT_ORIGIN;
@@ -20,8 +21,10 @@ const keys=JSON.parse(secret('room-signing.json',()=>{
 const cookieKeys=[secret('room-cookie-key',()=>randomBytes(48).toString('base64url'))];
 const cap=secret('room-local-capability',()=>randomBytes(48).toString('base64url'));
 const internal=Symbol('internal');
-const postRoom=process.env.DOTS_ROOM_PUBLICATION==='1'?loadRoomBot(process.env.CREDENTIALS_DIRECTORY,process.env.DOTS_ROOM_PEER):undefined;
-const app=createChannel({origin,db:dir+'/room-auth.sqlite',exchangeDb:dir+'/room-exchange.sqlite',keys,cookieKeys,localCapability:cap,postRoom,
+const {homeChat,chatAllowed}=loadDotsChats();
+if(!homeChat && process.env.DOTS_ROOM_PUBLICATION==='1')throw new Error('Publication requires a configured home chat');
+const postRoom=process.env.DOTS_ROOM_PUBLICATION==='1'?loadRoomBot(process.env.CREDENTIALS_DIRECTORY,{homeChat,chatAllowed}):undefined;
+const app=createChannel({origin,db:dir+'/room-auth.sqlite',exchangeDb:dir+'/room-exchange.sqlite',keys,cookieKeys,localCapability:cap,postRoom,homeChat,chatAllowed,
   stageEnabled:process.env.DOTS_ROOM_STAGE==='1',isOwner:req=>!req[internal]&&req.headers['x-pilot-owner']==='1',receipt:line=>console.log(line)});
 function serve(kind,mode){
   const path=`${run}/${kind}.sock`;

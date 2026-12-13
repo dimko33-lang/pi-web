@@ -39,8 +39,14 @@ export default function(pi: ExtensionAPI) {
   const permits = hosted ? bindRegistry(pi, allowed) : (name: string) => allowed.has(name);
   if (!permits('browser')) return;
   const socket = process.env.PI_BROWSER_SOCKET || '/run/nikita-web/worker.sock';
-  const result = registerBrowser(pi,chat ? ['public','chat'] : ['public'],(args,signal) =>
-    args.target === 'chat' ? captureChat(signal) : publicBrowser(socket,args,signal));
+  const recovery = process.env.PI_WEB_TASK_RECOVERY === '1';
+  const result = registerBrowser(pi,chat && !recovery ? ['public','chat'] : ['public'],(args,signal) => {
+    if (recovery && (args.operation !== 'read' || Object.keys(args).some(key=>key!=='operation' && key!=='url'))) {
+      throw Error('Task recovery allows public reads only');
+    }
+    return args.target === 'chat' ? captureChat(signal) : publicBrowser(socket,args,signal);
+  });
+  if (recovery) return;
   if (!permits('deliver_file')) return;
   registerDelivery(pi,async ({artifactId},signal) => {
     signal?.throwIfAborted();

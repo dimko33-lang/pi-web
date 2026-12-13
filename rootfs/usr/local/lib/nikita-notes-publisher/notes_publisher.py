@@ -14,10 +14,10 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0,'/usr/local/lib/pi-nikita-notes')
-from publisher import BRANCH, GitNotes, MAX_BODY, MAX_MEDIA, NAME, NotesError, PREFIX, need, valid_path
+from publisher import BRANCH, REPOSITORY, GitNotes, MAX_BODY, MAX_MEDIA, NAME, NotesError, PREFIX, need, valid_path
 
 MAX_REQUEST = 25 * 1024 * 1024
-SSH_REMOTE = 'git@github.com:dimko33-lang/pi-web.git'
+SSH_REMOTE = 'git@github.com:'+REPOSITORY+'.git'
 LOCAL_SOCKET = '/var/lib/nikita-notes/publisher.sock'
 
 
@@ -100,6 +100,7 @@ def main():
     if not repo.is_dir():
         subprocess.run(['/usr/bin/git','init','--bare','-q','--template=','--object-format=sha1',str(repo)],check=True,
                        env={'PATH':'/usr/bin:/bin','HOME':'/nonexistent','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null'})
+    need(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,99}/[A-Za-z0-9][A-Za-z0-9_-]{0,99}',REPOSITORY), 'Configure the diary repository before enabling publication.')
     git = GitNotes(repo, remote=SSH_REMOTE)
     ssh_transport(git,args.ssh_key,args.known_hosts)
     head = git.head()

@@ -16,7 +16,9 @@ const publicationSchema=z.object({key:uuid,source:uuid,text:z.string().trim().mi
 const recipient=name=>name==='nikita'?'dots':'nikita';
 export class RoomReplyUnavailable extends Error {}
 
-export function openExchange(path,{allowRoom=()=>false}={}){
+export function openExchange(path,{allowRoom=()=>false,homeChat,chatAllowed}={}){
+  if(typeof chatAllowed!=='function'||(homeChat!==null&&(typeof homeChat!=='string'||!chatAllowed(homeChat))))throw new Error('Missing Dots chat policy');
+  if(homeChat===null)chatAllowed=()=>false;
   const db=new DatabaseSync(path);
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS exchange_message (
@@ -44,6 +46,20 @@ export function openExchange(path,{allowRoom=()=>false}={}){
       body TEXT NOT NULL, created INTEGER NOT NULL,
       UNIQUE (binding, author, nonce)
     );`);
+  // The old schema could only write to the fixed home Room. Attribute those rows once;
+  // never infer a chat for a new/missing anchor, and never modify historical deliveries.
+  if(!db.prepare('PRAGMA table_info(exchange_room)').all().some(column=>column.name==='chat_id')){
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      if(homeChat===null && db.prepare('SELECT 1 FROM exchange_room LIMIT 1').get())throw new Error('Set the original home chat before migration');
+      db.exec('ALTER TABLE exchange_room ADD COLUMN chat_id TEXT');
+      db.prepare('UPDATE exchange_room SET chat_id=?').run(homeChat);
+      db.exec('COMMIT');
+    }catch(error){db.exec('ROLLBACK');throw error;}
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS exchange_room_chat ON exchange_room(binding,author,chat_id);
+    CREATE TRIGGER IF NOT EXISTS exchange_room_require_chat BEFORE INSERT ON exchange_room
+    WHEN NEW.chat_id IS NULL BEGIN SELECT RAISE(ABORT,'Telegram chat is required'); END;`);
   const lookup=db.prepare('SELECT * FROM exchange_message WHERE binding=? AND id=?');
   const find=db.prepare('SELECT * FROM exchange_message WHERE binding=? AND author=? AND nonce=?');
   const findPost=db.prepare('SELECT * FROM exchange_room WHERE binding=? AND author=? AND nonce=?');
@@ -52,7 +68,7 @@ export function openExchange(path,{allowRoom=()=>false}={}){
   const closed=db.prepare('SELECT author,created FROM exchange_closed WHERE binding=? AND thread=?');
   const addClose=db.prepare('INSERT INTO exchange_closed (binding,thread,author,created) VALUES (?,?,?,?)');
   const add=db.prepare('INSERT INTO exchange_message (id,binding,author,target,nonce,thread,reply_to,payload,created) VALUES (?,?,?,?,?,?,?,?,?)');
-  const addPost=db.prepare('INSERT INTO exchange_room (id,binding,author,nonce,source,body,created) VALUES (?,?,?,?,?,?,?)');
+  const addPost=db.prepare('INSERT INTO exchange_room (id,binding,author,nonce,source,body,created,chat_id) VALUES (?,?,?,?,?,?,?,?)');
   const thread=db.prepare('SELECT * FROM exchange_message WHERE binding=? AND thread=? ORDER BY seq');
   const enqueue=db.prepare('INSERT INTO exchange_delivery (id,binding,target,payload,created) VALUES (?,?,?,?,?)');
   const next=db.prepare("SELECT id, payload, created, attempts FROM exchange_delivery WHERE binding=? AND target=? AND state='queued' ORDER BY seq LIMIT 1");
@@ -71,13 +87,13 @@ export function openExchange(path,{allowRoom=()=>false}={}){
   UPDATE exchange_room_attempt SET state='uncertain' WHERE state='attempting';`);
   const roomAttempt=db.prepare("INSERT OR IGNORE INTO exchange_room_attempt VALUES (?,'attempting',NULL)");
   const roomState=db.prepare('SELECT state,remote_id FROM exchange_room_attempt WHERE id=?');
-  const roomOwn=db.prepare('SELECT source,body FROM exchange_room WHERE id=? AND binding=? AND author=?');
+  const roomOwn=db.prepare('SELECT source,body,chat_id FROM exchange_room WHERE id=? AND binding=? AND author=?');
   const roomSettle=db.prepare("UPDATE exchange_room_attempt SET state=?,remote_id=? WHERE id=? AND state='attempting'");
   const roomRemote=db.prepare(`SELECT p.source,p.body,a.remote_id FROM exchange_room_attempt a
-    JOIN exchange_room p ON p.id=a.id WHERE p.binding=? AND p.author=? AND a.state='delivered' AND a.remote_id=? LIMIT 1`);
+    JOIN exchange_room p ON p.id=a.id WHERE p.binding=? AND p.author=? AND p.chat_id=? AND a.state='delivered' AND a.remote_id=? LIMIT 1`);
   const roomEcho=db.prepare(`SELECT 1 FROM exchange_room p JOIN exchange_room_attempt a ON a.id=p.id
-    WHERE p.binding=? AND p.author=? AND p.body=? AND p.created>=? AND a.state IN ('attempting','uncertain') LIMIT 1`);
-  const deliveredSource=db.prepare(`SELECT a.remote_id FROM exchange_room p JOIN exchange_room_attempt a ON a.id=p.id
+    WHERE p.binding=? AND p.author=? AND p.chat_id=? AND p.body=? AND p.created>=? AND a.state IN ('attempting','uncertain') LIMIT 1`);
+  const deliveredSource=db.prepare(`SELECT a.remote_id,p.chat_id FROM exchange_room p JOIN exchange_room_attempt a ON a.id=p.id
     WHERE p.binding=? AND p.author=? AND p.source=? AND a.state='delivered' LIMIT 1`);
   const roomHold=db.prepare("UPDATE exchange_delivery SET state='awaiting_room' WHERE id=? AND state='queued'");
   const roomRelease=db.prepare("UPDATE exchange_delivery SET state=? WHERE id=? AND state='awaiting_room'");
@@ -91,8 +107,8 @@ export function openExchange(path,{allowRoom=()=>false}={}){
   };
   const view=row=>({id:row.id,thread:row.thread,replyTo:row.reply_to,from:row.author,to:row.target,
     ...JSON.parse(row.payload)});
-  const remoteId=z.string().regex(/^[1-9][0-9]{0,20}$/);
-  const observedSchema=z.object({remote:remoteId,replyRemote:remoteId.nullable(),addressed:z.boolean(),
+  const remoteId=z.string().regex(/^[1-9][0-9]{0,15}$/).refine(raw=>Number.isSafeInteger(Number(raw)));
+  const observedSchema=z.object({chat:z.string().refine(chatAllowed),remote:remoteId,replyRemote:remoteId.nullable(),addressed:z.boolean(),
     text:z.string().trim().min(1).max(3500)}).strict();
   function insert(who,m,payload){
     const parent=m.replyTo===null?null:lookup.get(who.binding,m.replyTo);
@@ -113,20 +129,24 @@ export function openExchange(path,{allowRoom=()=>false}={}){
   }
   function replyAnchor(who,parent,supportsReply=true){
     if(parent===null)return null;
-    if(!supportsReply)throw new RoomReplyUnavailable('This publisher cannot attach a Room reply');
-    const confirmed=deliveredSource.get(who.binding,recipient(who.actor),parent)?.remote_id;
-    if(!confirmed)throw new RoomReplyUnavailable('The addressed message has no confirmed Room post');
-    return remoteId.parse(confirmed);
+    if(!supportsReply)throw new RoomReplyUnavailable('This publisher cannot attach a Telegram reply');
+    const confirmed=deliveredSource.get(who.binding,recipient(who.actor),parent);
+    if(!confirmed?.remote_id||!chatAllowed(confirmed.chat_id))
+      throw new RoomReplyUnavailable('The addressed message has no confirmed post in an allowed Telegram chat');
+    return {chat:confirmed.chat_id,replyRemote:remoteId.parse(confirmed.remote_id)};
   }
-  function registerStage(who,m,payload,remote){
+  function registerStage(who,m,payload,observed){
     if(allowRoom({binding:who.binding,author:who.actor,text:m.text,stage:true})!==true)throw new Error('Public line disabled or text rejected');
-    const replyRemote=replyAnchor(who,m.replyTo);
+    const parent=replyAnchor(who,m.replyTo);
+    if(!observed&&!parent&&who.actor==='dots')throw new RoomReplyUnavailable('A Dots Telegram reply requires a confirmed source');
+    const chat=observed?.chat??parent?.chat??homeChat;
+    if(!chatAllowed(chat)||(parent&&parent.chat!==chat))throw new RoomReplyUnavailable('Telegram chat could not be confirmed');
     const message=insert(who,m,payload), id=randomUUID();
-    addPost.run(id,who.binding,who.actor,m.key,message.id,m.text,Date.now());
+    addPost.run(id,who.binding,who.actor,m.key,message.id,m.text,Date.now(),chat);
     roomAttempt.run(id);
-    if(remote){roomSettle.run('delivered',remote,id);return {message,created:true,state:'delivered',sentId:remote};}
+    if(observed){roomSettle.run('delivered',observed.remote,id);return {message,created:true,state:'delivered',sentId:observed.remote};}
     roomHold.run(message.id);
-    return {message,created:true,state:'attempting',permit:{id,text:m.text,replyRemote}};
+    return {message,created:true,state:'attempting',permit:{id,text:m.text,chat,replyRemote:parent?.replyRemote??null}};
   }
   function audience(trusted,replyTo,visibility){
     const who=identitySchema.parse(trusted);
@@ -165,14 +185,14 @@ export function openExchange(path,{allowRoom=()=>false}={}){
       const who=identitySchema.parse(trusted), line=observedSchema.parse(input);
       if(who.actor!=='nikita')throw new Error('Wrong Room sender');
       return atomic(()=>{
-        const prior=roomRemote.get(who.binding,who.actor,line.remote);
+        const prior=roomRemote.get(who.binding,who.actor,line.chat,line.remote);
         if(prior)return {created:false,state:'delivered',sentId:line.remote};
         // Telegram can emit the outgoing update before the worker records sendMessage's receipt.
-        if(roomEcho.get(who.binding,who.actor,line.text,Date.now()-3_600_000))return {created:false,state:'ignored'};
-        const parent=line.replyRemote?roomRemote.get(who.binding,'dots',line.replyRemote):null;
+        if(roomEcho.get(who.binding,who.actor,line.chat,line.text,Date.now()-3_600_000))return {created:false,state:'ignored'};
+        const parent=line.replyRemote?roomRemote.get(who.binding,'dots',line.chat,line.replyRemote):null;
         if(!parent&&!line.addressed)return {created:false,state:'ignored'};
         const payload=JSON.stringify({text:line.text,materials:[],room:true});
-        return registerStage(who,{key:randomUUID(),replyTo:parent?.source??null,text:line.text},payload,line.remote);
+        return registerStage(who,{key:randomUUID(),replyTo:parent?.source??null,text:line.text},payload,line);
       });
     },
     read(trusted,id){
@@ -212,7 +232,7 @@ export function openExchange(path,{allowRoom=()=>false}={}){
         // install a trusted binding, separate publishing authority and a content gate.
         if(allowRoom({binding:who.binding,author:who.actor,text:p.text})!==true)throw new Error('Room publication not authorized');
         replyAnchor(who,source.reply_to,supportsReply);
-        const id=randomUUID();addPost.run(id,who.binding,who.actor,p.key,p.source,p.text,Date.now());
+        const id=randomUUID();addPost.run(id,who.binding,who.actor,p.key,p.source,p.text,Date.now(),homeChat);
         return {id,created:true};
       });
     },
@@ -227,21 +247,24 @@ export function openExchange(path,{allowRoom=()=>false}={}){
         if(!row)throw new Error('Public post unavailable');
         const prior=roomState.get(key);
         if(prior)return {id:key,...prior};
-        const replyRemote=replyAnchor(who,lookup.get(who.binding,row.source).reply_to,supportsReply);
+        const parent=replyAnchor(who,lookup.get(who.binding,row.source).reply_to,supportsReply);
+        if(!chatAllowed(row.chat_id)||(parent&&parent.chat!==row.chat_id))throw new RoomReplyUnavailable('Telegram chat could not be confirmed');
         if(roomAttempt.run(key).changes!==1)throw new Error('Room reservation not acquired');
-        return {id:key,text:row.body,state:'attempting',replyRemote};
+        return {id:key,text:row.body,state:'attempting',chat:row.chat_id,replyRemote:parent?.replyRemote??null};
       });
     },
     publicationAnchor(trusted,id){
       const who=identitySchema.parse(trusted),post=roomOwn.get(uuid.parse(id),who.binding,who.actor);
-      return post?replyAnchor(who,lookup.get(who.binding,post.source).reply_to):null;
+      const parent=post?replyAnchor(who,lookup.get(who.binding,post.source).reply_to):null;
+      return parent?.chat===post?.chat_id?parent:null;
     },
-    finishPublication(trusted,id,remoteId,stageOnly=false){
+    finishPublication(trusted,id,remoteId,stageOnly,chat){
       const who=identitySchema.parse(trusted),key=uuid.parse(id);
-      const remote=z.string().regex(/^[1-9][0-9]{0,20}$/).nullable().parse(remoteId);
+      const remote=z.string().regex(/^[1-9][0-9]{0,15}$/).refine(raw=>Number.isSafeInteger(Number(raw))).nullable().parse(remoteId);
       return atomic(()=>{
         const post=roomOwn.get(key,who.binding,who.actor);
-        if(!post||(stageOnly&&view(lookup.get(who.binding,post.source)).room!==true))throw new Error('Public post unavailable');
+        if(!post||post.chat_id!==chat||!chatAllowed(chat)||(stageOnly&&view(lookup.get(who.binding,post.source)).room!==true))
+          throw new Error('Public post unavailable');
         const recorded=roomSettle.run(remote?'delivered':'uncertain',remote,key).changes===1;
         if(recorded)roomRelease.run(remote?'queued':'failed',post.source);
         return recorded;

@@ -278,6 +278,7 @@ app.post('/api/chat', async (req, res) => {
       onMetadata: meta => { responseMeta = meta; },
       /* Revocable permission for this turn; no image is attached automatically. */
       vision: visionTurn,
+      taskOwner: privatePanel && hasOwnerSession(req) && req.body?.uploadId === undefined,
       notes: privatePanel && hasOwnerSession(req),
       profileSettings: privatePanel && hasOwnerSession(req) ? webSelfEditor(() => hasOwnerSession(req) && !res.destroyed) : undefined,
       profile, root, nativeAudio, nativeVideo,

@@ -1,0 +1,38 @@
+.lt-dock {position:relative;display:flex;align-items:center;justify-content:center;gap:clamp(10px,2.4vw,36px);padding:10px 20px;min-height:62px;background:#090e1b;color:#f5dbad;border-top:1px solid #826344;font:13px/1.35 system-ui,sans-serif;container-type:inline-size;z-index:2}
+.lt-dock [hidden],.lt-dock[hidden]{display:none!important}
+.lt-title{padding-right:2vw;border-right:1px solid #424054}
+.lt-title strong{display:block;font:normal 21px/1.16 Georgia,serif;letter-spacing:.03em}
+.lt-title small{font-size:9px;letter-spacing:.24em;color:#aab8d5}
+.lt-sun{font-size:12px;white-space:nowrap;min-width:76px}
+.lt-sun output{display:block;font:12px/1.6 ui-monospace,monospace;text-align:right;color:#e0e7fd}
+.lt-dock input{accent-color:#ffc067;min-width:0;cursor:pointer}
+.lt-track {flex:1;max-width:560px;min-width:100px}
+.lt-track input{display:block;width:100%;margin:2px 0;height:18px;touch-action:pan-y}
+.lt-track>div,#ltTools>div{display:flex;justify-content:space-between;align-items:center}
+.lt-dock button,.lt-dock select{border:1px solid #524d54;border-radius:6px;color:#ffe1ad;background:#11192a;padding:7px 12px;font:inherit;cursor:pointer}
+.lt-track button{font:11px ui-monospace,monospace;border:none;padding:4px 0 0;background:none;color:#b1bbd3;width:16px}
+.lt-track button.lt-current,.lt-dock a{color:#ffbe61}
+.lt-dock button:hover{background:#26324e;color:white}
+#ltTools{position:absolute;bottom:calc(100% + 6px);right:6px;border-radius:12px;border:1px solid #60513d;padding:14px 16px;background:#0d1426fa;box-shadow:0 12px 40px #0204159e;width:min(315px,calc(100% - 12px));max-height:calc(100dvh - 180px);overflow:auto}
+#ltTools label{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:12px 0;color:#dee5f5}
+#ltTools select{padding:5px;max-width:70%}
+#ltTools p{font-size:12px;color:#a8b7d1;line-height:1.55}
+#ltTools>div{margin:8px 0}
+#ltTools button{padding:6px 9px}
+#ltTools #ltClose{font-size:20px;line-height:1;border:none}
+#ltTools #ltRemove{border:none;background:none;color:#adbbd4;font-size:12px;padding:8px 0 0}
+@container (max-width:810px){.lt-title{display:none}.lt-dock>button{padding:7px}}
+@container (max-width:530px){#ltScreen{display:none}.lt-sun label{display:none}.lt-sun{min-width:54px}.lt-sun output{font-size:11px}.lt-dock>button{font-size:12px;padding:6px 5px}.lt-track{min-width:70px}}
+@media(max-width:640px){.lt-dock{padding:9px 5px;gap:6px;flex-wrap:wrap}.lt-track{min-width:82px}}
+.stage.lt-active{background:#03081b}
+.lt-track>div{position:relative}
+.lt-track #ltMid{position:absolute;left:50%;transform:translateX(-50%);color:#ffc873}
+@container (max-width:440px){.lt-track #ltMid{display:none}}
+#ltEdit[aria-pressed=true]{border-color:#e7ad61;color:#ffdb99;background:#292333}
+#glassOutlines .glass-hover{stroke:#22cfff;stroke-width:3}
+#layerList details[data-group]{flex:none}
+#layerList details[data-group] summary{position:sticky;top:0;z-index:1;background:var(--panel);font-size:12px;padding:7px 4px;color:var(--ink);cursor:pointer;user-select:none}
+#layerList [data-glass-id]{scroll-margin-top:34px;gap:4px}
+#layerList details[data-group] summary:hover{background:var(--hover)}
+@container (max-width:920px){.lt-title{display:none}}
+@container (max-width:375px){.lt-track{order:-1;flex-basis:100%}.lt-track #ltMid{display:block}}

@@ -72,7 +72,7 @@
           "backgroundLimit": 0,
           "id": "individual_dm",
           "kind": "private",
-          "label": "Alexey Belykh",
+          "label": "Personal DM 1",
           "tailKey": "tailDirect"
         }
       ],
@@ -118,16 +118,16 @@
           "memoryEpoch": "",
           "memoryLimit": 20,
           "memoryResetAt": 0,
-          "model": "openai/gpt-6.2-astra",
+          "model": "openai/gpt-6.3-astra",
           "personLimit": 100,
           "personOn": true,
-          "piOn": false,
+          "piOn": true,
           "replyMode": "off",
-          "systemPrompt": false,
+          "systemPrompt": true,
           "tail": "",
           "tailOn": false,
           "textOutput": true,
-          "thinking": "high",
+          "thinking": "xhigh",
           "toolsOn": true,
           "voiceOutput": true
         },
@@ -205,7 +205,7 @@
           "voiceOutput": true
         },
         "lightcone": {
-          "backgroundLimit": 20,
+          "backgroundLimit": 50,
           "backgroundOn": true,
           "baseOn": true,
           "basePrompt": "",
@@ -215,7 +215,7 @@
           "groupOn": true,
           "memory": true,
           "memoryEpoch": "",
-          "memoryLimit": 20,
+          "memoryLimit": 50,
           "memoryResetAt": 0,
           "model": "openai/gpt-6.3-astra",
           "nikitaCharacter": "",
@@ -232,7 +232,7 @@
           "thinking": "xhigh",
           "toolsOn": true,
           "voiceOutput": true,
-          "voicePreset": "gacrux"
+          "voicePreset": "charon-elder"
         },
         "moisimeiz": {
           "backgroundLimit": 50,
@@ -440,14 +440,14 @@
           "binding": "PERSONAL_DM_ID",
           "id": "individual_dm",
           "kind": "private",
-          "label": "Alexey Belykh",
+          "label": "Personal DM 1",
           "tailKey": "tailDirect"
         },
         {
           "binding": "SECOND_DM_ID",
           "id": "individual_2_dm",
           "kind": "private",
-          "label": "Olga",
+          "label": "Personal DM 2",
           "tailKey": "tailDirect"
         }
       ],
@@ -485,17 +485,17 @@
           "voiceOutput": true
         },
         "curvelab": {
-          "backgroundLimit": 0,
-          "backgroundOn": false,
+          "backgroundLimit": 20,
+          "backgroundOn": true,
           "baseOn": false,
           "basePrompt": "",
           "character": "",
           "customOn": true,
           "customPrompt": "",
-          "groupOn": false,
+          "groupOn": true,
           "memory": true,
           "memoryEpoch": "",
-          "memoryLimit": 0,
+          "memoryLimit": 20,
           "memoryResetAt": 0,
           "model": "openai/gpt-6.3-astra",
           "nikitaCharacter": "",
@@ -510,7 +510,7 @@
           "tail": "",
           "tailOn": true,
           "textOutput": true,
-          "thinking": "xhigh",
+          "thinking": "max",
           "toolsOn": true,
           "voiceOutput": true,
           "voicePreset": "gacrux"
@@ -628,7 +628,7 @@
           "voiceOutput": true
         },
         "lightcone": {
-          "backgroundLimit": 50,
+          "backgroundLimit": 40,
           "backgroundOn": true,
           "baseOn": true,
           "basePrompt": "",
@@ -638,7 +638,7 @@
           "groupOn": true,
           "memory": true,
           "memoryEpoch": "",
-          "memoryLimit": 50,
+          "memoryLimit": 40,
           "memoryResetAt": 0,
           "model": "openai/gpt-6.3-astra",
           "nikitaCharacter": "",
@@ -653,7 +653,7 @@
           "tail": "",
           "tailOn": true,
           "textOutput": true,
-          "thinking": "xhigh",
+          "thinking": "max",
           "toolsOn": true,
           "voiceOutput": true,
           "voicePreset": "gacrux"
@@ -833,7 +833,7 @@
         "memoryEpoch": "",
         "memoryLimit": 100,
         "memoryResetAt": 0,
-        "model": "openai/gpt-6.2-sol",
+        "model": "openai/gpt-6.3-astra",
         "nikitaCharacter": "",
         "nikitaOn": true,
         "nikitaRules": "",

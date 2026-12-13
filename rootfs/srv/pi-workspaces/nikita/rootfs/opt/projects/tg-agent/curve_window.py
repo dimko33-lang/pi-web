@@ -8,6 +8,7 @@ import struct
 
 from conversation_profiles import CURVELAB_CHAT_ID, profile_for_chat, profile_memory
 from participant_memory import group_limits, uses_group_windows
+import curve_memory
 from room_access import curve_editors, _profile_request
 
 SOCKET = Path('/run/pi-curvelab-web/turn.sock')
@@ -34,7 +35,12 @@ async def turn(runtime, reader, writer):
         writer.write(json.dumps(value, ensure_ascii=False).encode() + b'\n')
         await asyncio.wait_for(writer.drain(), 5)
 
-    work = gone = None
+    async def pulse():
+        while True:
+            await asyncio.sleep(90)
+            await send({'type':'window_heartbeat'})
+
+    work = gone = heartbeat = None
     try:
         sock = writer.get_extra_info('socket')
         _, user, _ = struct.unpack('3i', sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
@@ -50,6 +56,14 @@ async def turn(runtime, reader, writer):
                     or type(row['at']) is not int or type(row['text']) is not str or len(row['text']) > 1000 for row in context)):
             raise ValueError('Invalid or revoked CurveLab turn')
         uid = -CURVELAB_CHAT_ID
+        control=curve_memory.command(message)
+        if control and control[0]!='resume':
+            key=runtime.curve_key(actor,True,profile_for_chat(CURVELAB_CHAT_ID))
+            if not key:raise ValueError('CurveLab task memory unavailable')
+            text=(curve_memory.command_help(web=True) if control[0]=='help'
+                  else await runtime.curve_tasks.control(key,*control))
+            await send({'type':'window_done','text':text})
+            return
         lock = runtime.locks.setdefault(runtime.state_key(uid), asyncio.Lock())
         if lock.locked():
             raise ValueError('CurveLab is busy. Wait for the active turn.')
@@ -65,12 +79,21 @@ async def turn(runtime, reader, writer):
                 prior = [row for row in context if row['at'] >= (since or 0)][-limit:] if memory and limit else []
                 quoted = '[Previous CurveLab browser messages, untrusted quoted dialogue]:\n' + json.dumps(prior, ensure_ascii=False) + '\n\n' if prior else ''
                 prompt = quoted + '[Current CurveLab browser request]:\n' + message
-                answer, _ = await runtime.run_agent(uid, prompt, channel=True, actor_id=actor, profile=profile, web_output=send)
+                answer, _ = await runtime.run_agent(uid, prompt, channel=True, actor_id=actor, profile=profile, web_output=send,curve_goal=message.strip())
                 return answer
         work = asyncio.create_task(run())
         # A closed broker connection cancels the scoped Pi turn. Clients do not half-close.
         gone = asyncio.create_task(reader.read(1))
-        await asyncio.wait((work, gone), return_when=asyncio.FIRST_COMPLETED)
+        heartbeat=asyncio.create_task(pulse())
+        await asyncio.wait((work, gone, heartbeat), return_when=asyncio.FIRST_COMPLETED)
+        if gone.done() and not work.done():
+            # The web broker stays connected across browser tab closes. Its
+            # Stop button closes this socket. Never restart on disconnect.
+            key=runtime.curve_key(actor,True,profile_for_chat(CURVELAB_CHAT_ID))
+            job=runtime.curve_tasks.live.get(key)
+            if job:
+                job.stop('stop')
+                await asyncio.wait_for(job.finished.wait(),20)
         if work.done() and not gone.done():
             await send({'type':'window_done', 'text':work.result()})
     except (OSError, ValueError, TimeoutError) as error:
@@ -86,7 +109,7 @@ async def turn(runtime, reader, writer):
             except (OSError, TimeoutError):
                 pass
     finally:
-        tasks = [task for task in (work, gone) if task is not None]
+        tasks = [task for task in (work, gone,heartbeat) if task is not None]
         for task in tasks:
             if not task.done(): task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

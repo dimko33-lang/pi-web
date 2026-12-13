@@ -33,7 +33,7 @@ import { initFullscreenControl } from './fullscreen-control.js?v=1';
   const order = ['web', 'piwep', 'curvelab', 'arri', 'lightcone', 'lake', 'moisimeiz',
     'salon_nikita', 'owner_dm', 'guest_dm', 'individual_dm', 'individual_2_dm'];
   const slot = item => /^dm_\d+$/.test(item.id) && item.kind === 'private'
-    ? ({'Alexey Belykh':'individual_dm', Olga:'individual_2_dm'}[item.label] || item.id) : item.id;
+    ? ({'Personal DM 1':'individual_dm', 'Personal DM 2':'individual_2_dm'}[item.label] || item.id) : item.id;
   const rank = item => {
     const index = order.indexOf(slot(item));
     return index === -1 ? order.length : index;

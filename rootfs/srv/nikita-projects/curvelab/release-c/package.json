@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "tsx server/main.ts",
-    "test": "node tests/camera.cjs && node tests/geometry-regressions.cjs && node tests/dependent-curves.cjs && node tests/editor-audit.mjs && node tests/standalone.mjs",
+    "test": "node tests/camera.cjs && node tests/geometry-regressions.cjs && node tests/dependent-curves.cjs && node tests/optics.cjs && node tests/editor-audit.mjs && node tests/standalone.mjs",
     "test:camera": "node tests/camera.cjs"
   },
   "dependencies": {

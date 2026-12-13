@@ -4,9 +4,11 @@ The [project MIT license](../../LICENSE) covers original Pi Web code and its tec
 
 ## Pi coding agent
 
-Pi Web is an independent interface for [Pi](https://pi.dev/), created by Mario Zechner. The fresh-host installer installs the official `@earendil-works/pi-coding-agent` package at 1.7.0. Pi's own license is [MIT, copyright 2026 Earendil Inc.](pi-MIT.txt) ([upstream license for v1.7.0](https://github.com/earendil-works/pi/blob/v1.7.0/LICENSE)). Earlier Pi distributions also carried the notice “Copyright (c) 2025 Mario Zechner”. That notice belongs to Pi; it is not replaced by the Pi Web copyright notice.
+Pi Web is an independent interface for [Pi](https://pi.dev/), created by Mario Zechner. The fresh-host installer installs the official `@earendil-works/pi-coding-agent` package at 1.6.0. The [MIT notice for Pi v1.6.0](pi-MIT.txt) is [copyright 2025 Mario Zechner](https://github.com/earendil-works/pi/blob/v1.6.0/LICENSE). The separate notice “Copyright (c) 2026 Earendil Inc.” for later versions is not replaced by the Pi Web copyright notice.
 
 ## Browser assets included in this distribution
+
+The panel's `public/` is below `rootfs/srv/pi-workspaces/browser/rootfs/opt/pi-web/`. Reader assets formerly described as `public/nikita/` live in `rootfs/var/www/nikita-site/`.
 
 | Component | Bundled files | License and notices |
 | --- | --- | --- |

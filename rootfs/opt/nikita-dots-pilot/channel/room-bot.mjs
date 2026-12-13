@@ -3,18 +3,18 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // The credential is read via systemd and never passed to Pi, logs or command-line arguments.
-export function loadRoomBot(credentialsDirectory, roomPeer, request=https.request){
-  if(!credentialsDirectory || !/^-100\d{7,15}$/.test(roomPeer??'') || !Number.isSafeInteger(Number(roomPeer)))
-    throw new Error('Missing fixed Room configuration');
+export function loadRoomBot(credentialsDirectory, {homeChat,chatAllowed}, request=https.request){
+  if(!credentialsDirectory||typeof chatAllowed!=='function'||!chatAllowed(homeChat))throw new Error('Missing Dots Telegram configuration');
   const token=readFileSync(join(credentialsDirectory,'dots-telegram.token'),'utf8').trim();
   if(!/^\d{5,16}:[A-Za-z0-9_-]{20,100}$/.test(token))throw new Error('Invalid Room sender credential');
   const ownerId=token.split(':',1)[0];
-  return async function postRoom(text,replyRemote=null){
+  return async function postRoom(text,chat,replyRemote){
+    if(!chatAllowed(chat))return null;
+    if(replyRemote===null ? chat!==homeChat : !(typeof replyRemote==='string'&&/^[1-9]\d*$/.test(replyRemote)&&Number.isSafeInteger(Number(replyRemote))))return null;
     // Any failure is ambiguous after the HTTP request begins. The durable caller must not retry it.
     return new Promise(resolve=>{
       const parent=replyRemote===null?null:Number(replyRemote);
-      if(parent!==null&&(!Number.isSafeInteger(parent)||parent<=0))return resolve(null);
-      const body=JSON.stringify({chat_id:roomPeer,text,link_preview_options:{is_disabled:true},
+      const body=JSON.stringify({chat_id:chat,text,link_preview_options:{is_disabled:true},
         ...(parent===null?{}:{reply_parameters:{message_id:parent,allow_sending_without_reply:false}})});
       let req;
       try{
@@ -31,9 +31,9 @@ export function loadRoomBot(credentialsDirectory, roomPeer, request=https.reques
             try{
               if(res.statusCode!==200)return resolve(null);
               const v=JSON.parse(Buffer.concat(chunks).toString('utf8')),m=v.result;
-              if(v.ok!==true||String(m.chat.id)!==roomPeer||String(m.from.id)!==ownerId||m.from.is_bot!==true||
+              if(v.ok!==true||String(m.chat.id)!==chat||String(m.from.id)!==ownerId||m.from.is_bot!==true||
                  m.from.username?.toLowerCase()!=='@@DOTS_HANDLE@@'||!Number.isSafeInteger(m.message_id)||m.message_id<=0||
-                 (parent!==null&&m.reply_to_message?.message_id!==parent))return resolve(null);
+                 (parent!==null&&(m.reply_to_message?.message_id!==parent||String(m.reply_to_message.chat?.id)!==chat)))return resolve(null);
               resolve(String(m.message_id));
             }catch{resolve(null);}
           });

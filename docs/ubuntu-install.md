@@ -1,6 +1,6 @@
-# Установка Pi Web v0.16.2-rc.7 на Ubuntu 24.04
+# Установка Pi Web v0.16.2-rc.8 на Ubuntu 24.04
 
-Это инструкция для **нового сервера**. [Состав поставки и границы доступа](reference-install.md) · [Файлы релиза](https://github.com/dimko33-lang/pi-web/releases/tag/v0.16.2-rc.7). Для Web достаточно собственного сервера и доступа к провайдеру модели. Аккаунты Telegram, публикация в GitHub и платные мультимедийные сервисы подключаются отдельно.
+Это инструкция для **нового сервера**. [Состав поставки и границы доступа](reference-install.md) · [Файлы релиза](https://github.com/dimko33-lang/pi-web/releases/tag/v0.16.2-rc.8). Для Web достаточно собственного сервера и доступа к провайдеру модели. Аккаунты Telegram, публикация в GitHub и платные мультимедийные сервисы подключаются отдельно.
 
 ## 1. Подготовьте хост
 
@@ -18,11 +18,13 @@
 curl -fsSL https://dimko33-lang.github.io/pi-web/install.sh | bash -s -- --verify-only
 ```
 
-Для этого выпуска ожидаются `Fetching Pi Web v0.16.2-rc.7`, `483 files, 14 links` и `Pinned archive verified. Nothing installed.` Если загрузчик уже указывает на другую версию, не используйте его для воспроизведения rc.7. Возьмите `pi-web-v0.16.2-rc.7.tar.gz` и файл `.sha256` со страницы именно этого релиза. Не путайте их с автоматически созданными GitHub **Source code**. Проверка двух скачанных файлов в одном каталоге:
+Для этого выпуска ожидаются `Fetching Pi Web v0.16.2-rc.8`, `550 files, 14 links` и `Pinned archive verified. Nothing installed.` Если загрузчик уже указывает на другую версию, не используйте его для воспроизведения rc.8. Возьмите `pi-web-v0.16.2-rc.8.tar.gz` и файл `.sha256` со страницы именно этого релиза. Не путайте их с автоматически созданными GitHub **Source code**. Проверка двух скачанных файлов в одном каталоге:
 
 ```bash
-sha256sum -c pi-web-v0.16.2-rc.7.tar.gz.sha256
+sha256sum -c pi-web-v0.16.2-rc.8.tar.gz.sha256
 ```
+
+Сравните также SHA-256 с [описанием именно rc.8](https://github.com/dimko33-lang/pi-web/blob/v0.16.2-rc.8/docs/releases/v0.16.2-rc.8.md). Для установки этого проверенного архива вместо Pages распакуйте его в пустой каталог, перейдите в `pi-web-v0.16.2-rc.8/`, выполните `python3 -EB tools/prepare.py` и затем `sudo env PI_WEB_DOMAIN=example.org python3 -EB tools/ubuntu_install.py` со своими параметрами. Скрипт Pages в самом теге ещё указывает на предыдущий выпуск: загрузчик переключается только после публикации архива.
 
 Стандартная установка через GitHub Pages с явным доменом (замените `example.org`):
 
@@ -49,8 +51,8 @@ curl -fsSL https://dimko33-lang.github.io/pi-web/install.sh | sudo env PI_WEB_DO
 Проверки без вывода секретов:
 
 ```bash
-sudo grep -Fx '0.16.2-rc.7' /var/lib/pi-web-installer/version /opt/workspace-branding/installed-release
-sudo test -d /opt/pi-web-release-0.16.2-rc.7
+sudo grep -Fx '0.16.2-rc.8' /var/lib/pi-web-installer/version /opt/workspace-branding/installed-release
+sudo test -d /opt/pi-web-release-0.16.2-rc.8
 sudo nginx -t
 systemctl is-active nginx pi-nikita.service curvelab-editor.service nikita-notes.socket
 systemctl --failed --no-pager
@@ -84,7 +86,12 @@ systemctl show -p Id -p ActiveState -p UnitFileState tg-agent.service pi-telegra
 | `OWNER_ID` | `My DM` — владелец, не аккаунт самого клиента Nikita |
 | `PROJECT_PEER`, `LAB_PEER`, `ARRI_PEER` | `Pi Web`, `CurveLab`, `ARRI` |
 | `LC_PEER`, `LAKE_PEER`, `SIMEIZ_PEER`, `SALON_PEER` | `LightCone`, `Soul Lake`, `My Simeiz`, `Salon Niki` |
-| `PERSONAL_DM_ID`, `SECOND_DM_ID` | `Alexey Belykh`, `Olga` — подписи не доказывают личность |
+| `PERSONAL_DM_ID`, `SECOND_DM_ID` | `Personal DM 1`, `Personal DM 2` — подписи не доказывают личность |
+
+Необязательные интеграции задаются в том же JSON до установки:
+
+- Для Dots укажите `DOTS_HANDLE` (имя своего бота в нижнем регистре без `@`) и `PROJECT_PEER`. В `DOTS_ALSO` допускается массив имён уже привязанных дополнительных групп, например `["LC_PEER"]`. Для всех этих групп нужны полные ID, начинающиеся с `100`. Без явного выбора подписок нет. Не помещайте токен в этот файл.
+- Для своего Git-дневника укажите пару `DIARY_OWNER` и `DIARY_REPO` — только имена владельца и репозитория без URL. Первый символ — латинская буква или цифра, дальше допустимы также `_` и `-`. Ни один из этих параметров не выдаёт права на запись.
 
 ```bash
 curl -fsSL https://dimko33-lang.github.io/pi-web/install.sh | sudo env PI_WEB_DOMAIN=example.org PI_WEB_BINDINGS=/root/pi-web-bindings.json bash
@@ -100,12 +107,13 @@ sudo /usr/local/sbin/nikita-telegram-enroll nikita
 sudo /usr/local/sbin/nikita-telegram-enroll dim
 ```
 
-Регистрацию выполняйте только для нужных клиентов. Пока она идёт, все три Telegram-юнита должны оставаться замаскированными и остановленными. Утилита сверяет личность с ожидаемой, не перезаписывает существующую сессию и **не запускает** воркер. Не переносите один и тот же файл сессии на два сервера. Убедитесь в правильности владельца, адресатов, модели, режима ответов и прав **до** снятия маски и запуска нужного юнита. Запускайте только `tg-agent.service` для Nikita и `pi-telegram@dim.service` для Dim, не второй экземпляр Nikita. Установка не отправляет пробное сообщение.
+Регистрацию выполняйте только для нужных клиентов. Пока она идёт, все три Telegram-юнита должны оставаться замаскированными и остановленными. Утилита сверяет личность с ожидаемой, не перезаписывает существующую сессию и **не запускает** воркер. Не переносите один и тот же файл сессии на два сервера. Убедитесь в правильности владельца, адресатов, модели, режима ответов и прав **до** снятия маски и запуска нужного юнита. После проверки для Nikita выполните `sudo systemctl unmask tg-agent.service` и `sudo systemctl enable --now tg-agent.service`. Для зарегистрированного Dim отдельно выполните `sudo systemctl unmask pi-telegram@dim.service` и `sudo systemctl enable --now pi-telegram@dim.service`. Не запускайте второй экземпляр Nikita. Установка не отправляет пробное сообщение.
 
 ## 6. Дополнительные сервисы и резервирование
 
-- **Notes.** Перед включением Public Notes проверьте аудиторию каждого чата. Не переносите права из чужого экземпляра. Локальные черновики дневника работают без ключа GitHub. Штатный издатель адресован конкретной ветке `notes/nikita` и префиксу `notes/nikita/` проекта Pi Web; он выключен. Для собственного проекта потребуется отдельно согласовать адрес назначения и права записи. Не передавайте ключ от своего репозитория не настроенному для него издателю.
-- **Голос и медиа.** Локальные ресурсы и сетевые провайдеры различаются. Для Gacrux/Charon нужен доступ Google, для видеокружков — свои ключи и разрешённые к использованию материалы Anam или HeyGen. Пустой файл не заменяет ключ. Отдельно проверяйте расходы, согласие и доступность модели.
+- **Notes и дневник.** Перед включением Public Notes проверьте аудиторию каждого чата. Локальные черновики работают без GitHub. Для публикации заранее создайте в своём репозитории ветку `notes/nikita` и разрешите запись только нужному ключу развёртывания. Разместите приватный ключ и проверенный по документации GitHub файл ключей хоста как `git-key` и `github.known_hosts` в закрытом `/etc/nikita-notes-publisher/` (root, файлы `0600`). Проверьте владельца и репозиторий в установленном `publisher.py`. Только после этого включайте `sudo systemctl enable --now nikita-notes-publisher.socket`. Издатель ограничен префиксом `notes/nikita/`; согласия на материалы не выдаются автоматически.
+- **Dots.** Проверьте заполнение `home` и `also` в `/etc/opt/nikita-dots-chats.json` и права своего клиента. Для внешней отправки нужен собственный бот в выбранных чатах. В локальном drop-in `sudo systemctl edit nikita-dots-pilot.service` задайте в `[Service]` параметры `LoadCredential=dots-telegram.token:/etc/credstore/dots-telegram.token` и `Environment=DOTS_ROOM_PUBLICATION=1`, подготовив закрытый файл токена (root, `0600`). Перезапускайте только после проверки адресатов и согласий. Для отключения верните `0` и перезапустите службу. Открытый OIDC не означает привязку клиента MCP.
+- **Голос и медиа.** GigaAM и Piper используют локальные модели. Для Gacrux/Charon нужен собственный доступ Google, для видеокружков — свои ключи и материалы Anam или HeyGen. Узнайте суффикс службы через `systemctl list-sockets --all 'pi-web-*'`. Проверьте `LoadCredential` соответствующего юнита: в `/etc/pi-web-speech/<суффикс>/` используются `google-key`, `anam-key`, `heygen-key`, `heygen-portrait.jpg`. Создайте только нужные файлы (root, `0600`), проверьте тарифы и согласие на изображение, затем выберите голос и режим ответа в профиле. Доступность API, аватаров и моделей зависит от провайдера.
 - **Backup.** На новом экземпляре возможен `503`, в частности при отсутствии обязательного `LoadCredential` для `anam-key`. В этом случае полноценная копия не создана. Не отключайте валидацию и не заполняйте отсутствующие файлы заглушками. Приватный Backup может включать ключи, сессии, историю и проекты; храните его зашифрованным вне сервера. Проверяйте восстановление на отдельной машине без одновременного запуска клиентов Telegram.
 
 ## Если установка прервалась

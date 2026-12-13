@@ -12,7 +12,7 @@
   var vira = requested === 'vira';
   var tidal = requested === 'tidal-observatory';
   var nocturne = requested === 'night-optics';
-  var example = lens || vira || tidal || nocturne;
+  var example = lens || vira || tidal || nocturne || requested === 'cathedral' || requested === 'vespers';
   if (example) {
     d.dataset.example = requested;
     d.classList.add('boot-panel-collapsed');
@@ -20,7 +20,8 @@
   if (lens) d.classList.add('lens-example');
   try {
     var prefs = example ? sessionStorage : localStorage;
-    if (prefs.getItem(vira || tidal || nocturne ? requested + ':curvelab.layersCollapsed' : 'curvelab.layersCollapsed') !== '0') d.classList.add('no-layers');
+    var draftName = requested === 'vespers' && new URLSearchParams(location.search).get('draft') !== 'original' ? 'vespers.glass1' : requested;
+    if (prefs.getItem(example && !lens ? draftName + ':curvelab.layersCollapsed' : 'curvelab.layersCollapsed') !== '0') d.classList.add('no-layers');
     // One-time migration: older cached value forced panel closed on boot.
     if (!example && localStorage.getItem('curvelab.panelFixV3') !== '1') {
       localStorage.setItem('curvelab.panelFixV3', '1');
@@ -148,6 +149,10 @@
   .lens-example-link small{display:block;color:var(--ink-2);margin-top:3px}
   .lens-example-link + .lens-example-link{margin-top:8px}
   html[data-example] #btnLive{opacity:.42}
+  html[data-example="cathedral"] .stage{background:radial-gradient(ellipse at 50% 42%,#213d67,#101e44 46%,#040816 85%)}
+  html[data-example="cathedral"] #canvas{filter:drop-shadow(0 0 3px #69aeff66)}
+  .cathedral-originals{display:flex;gap:14px;align-items:center;margin:8px 0 0 12px;font-size:12px;color:var(--ink-2)}
+  .cathedral-originals a{color:inherit;text-underline-offset:3px}
   .curve-appearance{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 6px}
   .curve-appearance label{display:grid;gap:4px;min-width:0;font-size:11px;color:var(--ink-2)}
   .curve-appearance input{width:100%;height:28px;min-width:0;font:inherit;color:var(--ink);padding:3px 6px;background:var(--canvas);border:1px solid var(--line-2);border-radius:5px}
@@ -814,6 +819,7 @@
 
 </style>
 <link rel="stylesheet" href="editor/chrome.css">
+<link rel="stylesheet" href="editor/light-panel.css?v=glass1">
 </head>
 <body>
 <header class="topbar" id="topbar">
@@ -1074,7 +1080,13 @@
           <button type="button" class="btn btn-sm" id="btnLibImport">Import</button>
         </div>
       </div>
+      <h2 class="panel-section-title">Light theatre</h2>
+      <button type="button" class="btn btn-sm" id="ltAdd">Project visible Béziers</button>
+      <p class="panel-help">Create a linked six-phase study beside your strokes, or open its controls.</p>
       <h2 class="panel-section-title">Example scenes</h2>
+      <a class="lens-example-link" id="openVespers" href="?example=vespers" target="_blank" rel="noopener">
+        Собор света · Восьмое чудо <small>1,612 editable Béziers · optical theatre · print two plates ↗</small>
+      </a>
       <a class="lens-example-link" id="openLensExample" href="?example=gravitational-lens" target="_blank" rel="noopener">
         Gravitational Lens <small>Open a separate, editable study ↗</small>
       </a>
@@ -1087,6 +1099,14 @@
       <a class="lens-example-link" id="openNightOpticsExample" href="?example=night-optics" target="_blank" rel="noopener">
         Ночная оптика <small>Caustics, evolutes and involutes ↗</small>
       </a>
+      <a class="lens-example-link" id="openCathedralExample" href="?example=cathedral" target="_blank" rel="noopener">
+        Собор света · Лазурная роза <small>619 editable Bézier curves · open in a separate tab ↗</small>
+      </a>
+      <div class="cathedral-originals">Originals
+        <a href="editor/examples/cathedral.png" target="_blank" rel="noopener">PNG</a>
+        <a href="editor/examples/cathedral.svg" target="_blank" rel="noopener">SVG</a>
+        <a href="editor/examples/cathedral.json" download>JSON</a>
+      </div>
     </div>
   </aside>
 
@@ -1120,6 +1140,10 @@
 <script src="editor/camera.js"></script>
 <script src="editor/selection-hover.js"></script>
 <script src="editor/dependent-curves.js"></script>
+<script src="editor/light-theatre.js?v=glass1"></script>
+<script src="editor/examples/vespers.js?v=glass1"></script>
+<script src="editor/glass-curves.js?v=glass1"></script>
+<script src="editor/light-panel.js?v=glass1"></script>
 <script>
 'use strict';
 
@@ -1153,12 +1177,15 @@ const tidalExample = exampleId === 'tidal-observatory';
 const nocturneExample = exampleId === 'night-optics';
 const standaloneExample = !!exampleId;
 // Keep each study’s camera and layer preferences apart when switching in the same tab.
+// Keep the first edition's tab draft intact and accessible with &draft=original.
+const glassEdition = exampleId === 'vespers' && new URLSearchParams(location.search).get('draft') !== 'original';
+const exampleNamespace = glassEdition ? 'vespers.glass1' : exampleId;
 const namedExampleStorage = {
-  getItem: key => sessionStorage.getItem(exampleId + ':' + key),
-  setItem: (key, value) => sessionStorage.setItem(exampleId + ':' + key, value),
-  removeItem: key => sessionStorage.removeItem(exampleId + ':' + key),
+  getItem: key => sessionStorage.getItem(exampleNamespace + ':' + key),
+  setItem: (key, value) => sessionStorage.setItem(exampleNamespace + ':' + key, value),
+  removeItem: key => sessionStorage.removeItem(exampleNamespace + ':' + key),
 };
-const sceneStorage = () => (viraExample || tidalExample || nocturneExample) ? namedExampleStorage : lensExample ? sessionStorage : localStorage;
+const sceneStorage = () => !standaloneExample ? localStorage : lensExample ? sessionStorage : namedExampleStorage;
 let showCurveGuides = !standaloneExample;
 
 /* ============================================================
@@ -1380,6 +1407,7 @@ const history = {
 /* Document without the camera. */
 function snapshotState(){
   return {
+    ...(state.theatre ? {theatre:{...state.theatre}} : {}),
     circles: JSON.parse(JSON.stringify(state.circles)),
     curves: JSON.parse(JSON.stringify(state.curves || [])),
     ellipses: JSON.parse(JSON.stringify(state.ellipses || [])),
@@ -1452,6 +1480,7 @@ function endGesture(){
 
 /* Restore a snapshot into state and UI (without writing history). */
 function applySnapshot(s){
+  state.theatre = s.theatre ? CurveLabLight.clean(s.theatre) : null;
   state.circles = JSON.parse(JSON.stringify(s.circles));
   state.curves = JSON.parse(JSON.stringify(s.curves || []));
   state.ellipses = JSON.parse(JSON.stringify(s.ellipses || []));
@@ -4575,6 +4604,7 @@ function buildSVG(){
     if (cv.hidden) continue;
     if (!isCurve(cv)) continue;
     if (curvePts(cv).some(p => !Array.isArray(p) || p.some(v => !Number.isFinite(v)))) continue;
+    if (opticalLayer?.bound(cv)) continue; // already painted in the compound fills
     const color = customCurveColor(cv);
     const width = customCurveWidth(cv);
     const cap = color || width ? ' stroke-linecap="round"' : '';
@@ -4640,6 +4670,7 @@ function buildSVG(){
   const vb = [fmt(v.x), fmt(v.y), fmt(v.w), fmt(v.h)].join(' ');
   return [
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + vb + '">',
+    ...(state.theatre ? [opticalLayer.markup()] : []),
     ...circles,
     ...paths,
     '</svg>',
@@ -4922,12 +4953,16 @@ function updateChart(){
   }
 
   const want = sel.value;
-  sel.replaceChildren();
-  for (const it of items){
-    const o = document.createElement('option');
-    o.value = it.kind + ':' + it.idx;
-    o.textContent = it.label;
-    sel.appendChild(o);
+  const chartKey = state.theatre?.glass ? items.map(it=>it.label).join('|') : null;
+  if (!chartKey || sel._glassItems !== chartKey){
+    sel._glassItems = chartKey;
+    sel.replaceChildren();
+    for (const it of items){
+      const o = document.createElement('option');
+      o.value = it.kind + ':' + it.idx;
+      o.textContent = it.label;
+      sel.appendChild(o);
+    }
   }
 
   if (!items.length){
@@ -5069,7 +5104,7 @@ function labelOf(o){
   if (isDependent(o)) return dependentSpec(o).name || `${dependentKinds.get(o.kind)} ${o.id}`;
   if (isLinkObj(o)) return "Blend" + o.id;
   if (isRect(o)) return "Rectangle" + ' ' + o.id;
-  if (isCurve(o)) return "C" + o.id;
+  if (isCurve(o)) return (o.glass && window.CurveLabGlass?.info(o)?.label) || "C" + o.id;
   if (isCorner(o)) return "Corner" + ' ' + o.id;
   if (isParabola(o)) return "Par" + o.id;
   if (isHyperbola(o)) return "Hyp" + o.id;
@@ -5085,6 +5120,17 @@ function labelOf(o){
     VIEW AND CANVAS
    ============================================================ */
 const svg = $('canvas');
+const opticalLayer = window.installLightPanel?.({
+  state,svg,storage:sceneStorage,redraw:render,
+  showLayers:()=>{if($('layersPanel').classList.contains('collapsed'))$('btnLayers').click();},
+  closeInspector:()=>{if(!document.body.classList.contains('panel-collapsed'))setPanelCollapsed(true);},
+  fit:view=>{state.view=view;applyView();},
+  change:t=>{pushHistory();state.theatre=t;},
+  strokes:glass=>state.curves.filter(c=>!c.hidden && isCurve(c) && !isRect(c) && (!glass||opticalLayer.bound(c))).map(c=>({
+    ...(glass?{id:c.id,glass:c.glass,color:c.color}:{}),
+    points:curvePts(c).map(p=>rotatePointAbout(c,p)),ink:glass?customCurveColor(c):c.strokeColor||c.color,width:customCurveWidth(c)
+  })).filter(c=>c.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)))
+});
 CurveLabSelectionHover.attach(svg, () => !drawTool && !drag, selectionPreviewTarget);
 /* Match pointerdown: explicit body targets win; handles suppress outline fallback. */
 function selectionPreviewTarget(event){
@@ -5141,7 +5187,7 @@ function fitView(){
   const hasCorners = (state.corners || []).length > 0;
   const hasEllipses = (state.ellipses || []).length > 0;
   const hasFormulas = (state.formulas || []).length > 0;
-  if (!state.circles.length && !hasCurves && !hasCorners && !hasEllipses && !hasFormulas) return;
+  if (!state.theatre && !state.circles.length && !hasCurves && !hasCorners && !hasEllipses && !hasFormulas) return;
   let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
 
   for (const c of state.circles){
@@ -5166,7 +5212,7 @@ function fitView(){
    curve can leave the frame even with endpoints inside. */
   for (const cv of (state.curves || [])){
     if (cv.hidden) continue;
-    if (!isCurve(cv)) continue;
+    if (!isCurve(cv) || opticalLayer?.bound(cv)) continue; // theatre fits its own stage, not off-screen vanishing points
     for (const p of curvePts(cv)){
       if (!Array.isArray(p) || p.some(v => !Number.isFinite(v))) continue;
       minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]);
@@ -5251,8 +5297,13 @@ function fitView(){
     }
   }
 
+  if (state.theatre){
+    const {x,y}=state.theatre;
+    minX=Math.min(minX,x-690); maxX=Math.max(maxX,x+690);
+    minY=Math.min(minY,y-499); maxY=Math.max(maxY,y+499);
+  }
   if (!isFinite(minX)) return;
-  const pad = Math.max(standaloneExample ? 35 : 70, Math.max(maxX - minX, maxY - minY) * (standaloneExample ? 0.08 : 0.2));
+  const pad = state.theatre ? 0 : Math.max(standaloneExample ? 35 : 70, Math.max(maxX - minX, maxY - minY) * (standaloneExample ? 0.08 : 0.2));
   const W = svg.clientWidth || 900, H = svg.clientHeight || 600;
   const w = maxX - minX + pad * 2, h = maxY - minY + pad * 2;
   const k = Math.min(W / w, H / h);
@@ -5273,6 +5324,7 @@ function render(){
 }
 
 function renderInner(){
+  opticalLayer?.paint();
   if (!drag || drag.kind !== 'rect-radius') hideRectRadiusHint();
   if (!root){ root = document.createElementNS(NS, 'g'); svg.appendChild(root); }
   root.replaceChildren();
@@ -5315,7 +5367,7 @@ function renderInner(){
 
   // --- curves (drawn UNDER blends) ---
   for (const cv of (state.curves || [])){
-    if (cv.hidden) continue;
+    if (cv.hidden || opticalLayer?.bound(cv)) continue;
     if (!isCurve(cv)) continue;
     const pts = curvePts(cv);
     if (pts.some(p => !Array.isArray(p) || p.some(v => !Number.isFinite(v)))) continue;
@@ -5754,6 +5806,10 @@ function renderInner(){
   // --- curve control points (drawn last, on top of everything) ---
   for (const cv of (state.curves || [])){
     if (cv.hidden) continue;
+    if (opticalLayer?.bound(cv)){
+      if (cv.selected) opticalLayer.glass.handles(mk,cv,curvePts(cv).map(p=>rotatePointAbout(cv,p)),canvasPixelSize());
+      continue;
+    }
     if (!isCurve(cv)) continue;
     const pts = curvePts(cv);
     if (pts.some(p => !Array.isArray(p) || p.some(v => !Number.isFinite(v)))) continue;
@@ -6116,7 +6172,7 @@ function drawSelectionFrame(mk, dark){
     }
     rectNodeEdit = null;
   }
-  if (!sel.length) return;
+  if (!sel.length || (sel.length===1 && opticalLayer?.bound(sel[0]))) return;
   const bb = (sel.length === 1) ? bboxOf(sel[0]) : selectionBounds(sel);
   if (!bb) return;
 
@@ -7438,6 +7494,7 @@ svg.addEventListener('pointerdown', (ev) => {
         /* beginGesture() not needed: the shared block above already started
            the gesture; for an outline click beginMoveDrag takes the snapshot. */
         const picked = hit.obj;
+        if (opticalLayer?.bound(picked)) opticalLayer.glass.pick(picked,p);
         if (ev.shiftKey){
           picked.selected = !picked.selected;
         } else if (!picked.selected){
@@ -7447,6 +7504,10 @@ svg.addEventListener('pointerdown', (ev) => {
         /* From here it is a normal selection move: an outline click and a drag
            behave exactly like grabbing the object itself. */
         drag = beginMoveDrag(picked, ev) || null;
+        if (drag && opticalLayer?.bound(picked) && drag.group.length===1){
+          drag.origin=p;
+          drag.paneInverse=CurveLabGlass.inverse(opticalLayer.glass.transform(picked));
+        }
         if (drag) svg.setPointerCapture(ev.pointerId);
         svg.style.cursor = drag ? 'grabbing' : 'default';
         render();
@@ -7522,6 +7583,10 @@ svg.addEventListener('pointermove', (ev) => {
         }
       }
       if (drag.moved){
+        if (drag.paneInverse && !drag.clone){
+          const [a,b,c,d]=drag.paneInverse;
+          [dx,dy]=[a*dx+c*dy,b*dx+d*dy];
+        }
         applyMoveDrag(drag, dx, dy);
         render();
       }
@@ -7533,6 +7598,8 @@ svg.addEventListener('pointermove', (ev) => {
       if (!cv) return;
       pushHistory();
       const part = drag.part;
+      const pane = opticalLayer?.bound(cv);
+      const local = pane ? unrotatePointAbout(cv,CurveLabGlass.apply(CurveLabGlass.inverse(opticalLayer.glass.transform(cv)),[x,y])) : [x,y];
       /* Aspect lock: dragging p0/p3 with the lock closed scales
          everything else (the other end and handles c1/c2)
          from the PINNED end, keeping the frame aspect ratio. */
@@ -7546,7 +7613,7 @@ svg.addEventListener('pointermove', (ev) => {
         const bx0 = B.p3[0] - B.p0[0], by0 = B.p3[1] - B.p0[1];
         const len0 = Math.hypot(bx0, by0);
         if (len0 > 1e-6){
-          const vx = x - ax[0], vy = y - ax[1];
+          const vx = local[0] - ax[0], vy = local[1] - ax[1];
           // Project onto the original chord; scaling must be dimensionless.
           const proj = (part === 'p3' ? 1 : -1) * (vx * bx0 + vy * by0) / (len0 * len0);
           const s = Math.max(0.02, proj);
@@ -7557,7 +7624,8 @@ svg.addEventListener('pointermove', (ev) => {
         return;
       }
       if (part === 'p0' || part === 'c1' || part === 'c2' || part === 'p3'){
-        cv[part] = [x, y];
+        if (pane) opticalLayer.glass.join(state.curves,cv,part,local);
+        cv[part] = local;
       }
       render();
       return;
@@ -8470,7 +8538,7 @@ function hitObjectByOutline(ev, tolPx){
   }
 
   for (const cv of (state.curves || [])){
-    if (cv.hidden || !isCurve(cv)) continue;
+    if (cv.hidden || !isCurve(cv) || opticalLayer?.bound(cv)) continue;
     /* Rotated object: convert the cursor into local coordinates,
        so distances are measured to the real geometry. */
     const lp = unrotatePointAbout(cv, pt);
@@ -9030,6 +9098,7 @@ function cloneObject(o){
   }
 
   // Nested geometry and the rotation pivot must not alias the original.
+  delete copy.glass; // a duplicate is an independent cubic, not a second master
   if (o.rect) copy.rect = JSON.parse(JSON.stringify(o.rect));
   if (Array.isArray(o.rotC)) copy.rotC = o.rotC.slice();
   // a fresh palette colour so the copy looks different
@@ -9274,13 +9343,22 @@ function selectOnly(obj){
 function renderLayerList(){
   const box = $('layerList');
   if (!box) return;
-  box.replaceChildren();
 
   // chain order, detached objects last
   const chained = (state.chain || []).slice();
   const detached = allObjects().filter(o => o.detached || isDependent(o));
   /* Links are separate objects, selected by click, shown here too. */
   const list = chained.concat(detached, (state.links || []));
+  const glass=state.theatre?.glass===1;
+  const groups=new Map();
+  const last=box._glassRows;
+  if(glass && last?.length===list.length && last.every(([o,sel,hidden,ink],i)=>
+    list[i]===o&&o.selected===sel&&o.hidden===hidden&&o.strokeColor===ink)) return;
+  box._glassRows=glass?list.map(o=>[o,o.selected,o.hidden,o.strokeColor]):null;
+  const oldScroll=box.scrollTop;
+  const opened=new Set(Array.from(box.querySelectorAll('details[open]'),el=>el.dataset.group));
+  if(glass)svg.querySelectorAll('.glass-hover').forEach(el=>el.classList.remove('glass-hover'));
+  box.replaceChildren();
 
   if ($('nLayers')) $('nLayers').textContent = list.length;
 
@@ -9293,7 +9371,22 @@ function renderLayerList(){
   }
 
   for (const o of list){
+    const part=glass&&CurveLabGlass.info(o);
     const row = document.createElement('div');
+    if (part){
+      row.dataset.glassId=o.id;
+      row.title=`${part.group} · ${part.label} · C${o.id}`;
+      row.onmouseenter=()=>svg.querySelector(`[data-outline-id="${o.id}"]`)?.classList.add('glass-hover');
+      row.onmouseleave=()=>svg.querySelector(`[data-outline-id="${o.id}"]`)?.classList.remove('glass-hover');
+      if (!groups.has(part.group)){
+        const details=document.createElement('details'),summary=document.createElement('summary');
+        details.dataset.group=part.group;
+        details.open=opened.has(part.group);
+        summary.textContent=part.group;
+        details.appendChild(summary);groups.set(part.group,details);box.appendChild(details);
+      }
+      if(o.selected)groups.get(part.group).open=true;
+    }
     row.className = 'layer-row' + (o.selected ? ' sel' : '') + (o.hidden ? ' hidden-obj' : '');
 
     const dot = document.createElement('span');
@@ -9311,7 +9404,7 @@ function renderLayerList(){
 
     row.append(dot, name, type);
 
-    if (o.detached){
+    if (o.detached && !part){
       const tag = document.createElement('span');
       tag.className = 'ly-detached';
       tag.textContent = 'off';
@@ -9336,13 +9429,25 @@ function renderLayerList(){
 
     row.onclick = () => {
       selectOnly(o);
-      render();
+      if (part){
+        opticalLayer.edit(o);
+        if (matchMedia('(max-width: 640px)').matches) $('btnLayers').click();
+      } else render();
       renderLayerList();
       if (typeof syncCard === 'function') syncCard(o);
       refreshPanels();
     };
 
-    box.appendChild(row);
+    if (part && part.group.endsWith('wing') && part.part.n===16){
+      const folder=groups.get(part.group);
+      folder.insertBefore(row,folder.children[1+o.glass-part.part.spans[0].key]||null);
+    } else (part?groups.get(part.group):box).appendChild(row);
+  }
+  if(glass){
+    for(const details of groups.values())details.firstChild.textContent+=' · '+(details.childElementCount-1);
+    box.scrollTop=oldScroll;
+    const selected=box.querySelector('.layer-row.sel[data-glass-id]');
+    if(selected && !box.closest('.collapsed'))selected.scrollIntoView({block:'nearest'});
   }
 }
 
@@ -11516,6 +11621,7 @@ window.__cvSetView = camera.setRemoteView;
 function saveSceneToFile(){
   try {
     const data = {
+      ...(state.theatre ? {theatre:state.theatre} : {}),
       version: 5,
       circles: state.circles,
       curves: state.curves || [],
@@ -11597,7 +11703,7 @@ $('fileLoad').onchange = async (e) => {
     }
 
     // curves (absent in v1: just an empty list)
-    const curves = [];
+    const curves = [], glassKeys=new Set();
     const isPt = (p) => Array.isArray(p) && p.length === 2 && p.every(v => Number.isFinite(v));
     for (const cv of (Array.isArray(data.curves) ? data.curves : [])){
       if (!cv) continue;
@@ -11608,8 +11714,12 @@ $('fileLoad').onchange = async (e) => {
       if (!p0 || !c1 || !c2 || !p3) continue;
       const id = Number.isFinite(cv.id) ? cv.id : (maxId + 1);
       maxId = Math.max(maxId, id);
+      const glass=!isRect(cv) && cv.glass && CurveLabGlass.info(cv);
+      if (glass && glassKeys.has(cv.glass)) throw Error('Duplicate pane span');
+      if (glass) glassKeys.add(cv.glass);
       curves.push({
         id, p0, c1, c2, p3,
+        ...(glass ? {glass:cv.glass} : {}),
         ...(isRect(cv) && cv.rect.w > 0 && cv.rect.h > 0 ? {
           rect: { w: cv.rect.w, h: cv.rect.h, cr: rectRadiiRaw(cv),
             stype: rectCornerType(cv), smooth: rectSmooth(cv), sp: rectTypeParam(cv, rectCornerType(cv)),
@@ -11756,6 +11866,7 @@ $('fileLoad').onchange = async (e) => {
     }
     // Loading, including an empty document, is one undoable operation.
     pushHistory();
+    state.theatre = data.theatre ? CurveLabLight.clean(data.theatre) : null;
     state.circles = circles;
     state.curves = curves;
     state.ellipses = ellipses;
@@ -11808,12 +11919,14 @@ $('fileLoad').onchange = async (e) => {
 
     normalizeAngles();
     renderCircleList();
+    renderEllipseList();
     renderCurveList();
     renderCornerList();
     renderFormulaList();
     if (typeof renderLinkList === 'function') renderLinkList();
     applyView();
     render();
+    if (state.theatre && !data.view) fitView();
     toastMsg('Loaded: ' + circles.length + ' circ., ' + curves.length + ' curves, ' +
              corners.length + ' corners, ' + formulas.length + ' formulas');
   } catch (err) {
@@ -11916,6 +12029,7 @@ if ($('fileLoadLibrary')){
    START
    ============================================================ */
 function resetScene(){
+  state.theatre = null;
   /* Start scene is EMPTY: nothing drawn, you sketch yourself.
      The scene lives on the server (data/scene-live.json). */
   const DEMO = { version: 5, circles: [], curves: [], ellipses: [], corners: [], formulas: [], links: [], tension: 0.37, mode: "g2", showHandles: false, nextOrder: 1 };
@@ -11936,7 +12050,7 @@ function resetScene(){
     state.tension = DEMO.tension || 0.55;
     state.mode = 'g2';
     state.showHandles = false;
-    state.showComb = !(viraExample || tidalExample || nocturneExample);
+    state.showComb = !standaloneExample || lensExample;
     state.combScale = 90;
     state.combOffset = 4;
     if (DEMO.view) state.view = JSON.parse(JSON.stringify(DEMO.view));
@@ -11995,6 +12109,7 @@ let autosaveTimer = null;
 /* SCENE SERIALIZATION: document payload only; never include the camera. */
 function sceneSnapshot(){
   return {
+    ...(state.theatre ? {theatre:{...state.theatre}} : {}),
     version: 5,
     circles: state.circles || [],
     curves: state.curves || [],
@@ -12101,6 +12216,7 @@ function restoreScene(){
 
     const okArr = (a) => Array.isArray(a) ? a : [];
 
+    state.theatre = d.theatre ? CurveLabLight.clean(d.theatre) : null;
     state.circles = okArr(d.circles);
     state.curves = okArr(d.curves);
     state.ellipses = okArr(d.ellipses);
@@ -12198,7 +12314,7 @@ if (lensExample){
   $('lensHeading').hidden = false;
   $('lensFooter').hidden = false;
 }
-const exampleTitle = lensExample ? 'Gravitational Lens' : tidalExample ? 'Приливная обсерватория' : nocturneExample ? 'Ночная оптика' : 'ВИРА / VIRA';
+const exampleTitle = exampleId === 'vespers' ? 'Собор света · Восьмое чудо' : exampleId === 'cathedral' ? 'Собор света · Лазурная роза' : lensExample ? 'Gravitational Lens' : tidalExample ? 'Приливная обсерватория' : nocturneExample ? 'Ночная оптика' : 'ВИРА / VIRA';
 if (standaloneExample){
   $('btnLive').disabled = true;
   $('btnLive').title = 'Live sharing is off in this example';
@@ -12231,7 +12347,7 @@ requestAnimationFrame(() => {
   if (standaloneExample){
     if (!restored) (async () => {
       try {
-        const r = await fetch('editor/examples/' + exampleId + '.json');
+        const r = await fetch('editor/examples/' + exampleId + '.json' + (glassEdition?'?v=glass1':''));
         if (!r.ok) throw new Error('Example is unavailable');
         const example = await r.json();
         if (!isScenePayload(example)) throw new Error('Invalid example scene');
@@ -12239,7 +12355,8 @@ requestAnimationFrame(() => {
             serializeSnapshot(snapshotState()) !== bootDocument) return;
         applySnapshot(example);
         clearHistory();
-        fitView();
+        if (state.theatre && svg.clientWidth < 0.86 * svg.clientHeight) opticalLayer.inspect();
+        else fitView();
         render();
         writeAutosave();
       } catch (e) { toastMsg('Could not load ' + exampleTitle, 'err'); }

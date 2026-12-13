@@ -11,7 +11,8 @@ from pathlib import Path
 
 BRANCH = 'refs/heads/notes/nikita'
 PREFIX = 'notes/nikita/'
-REMOTE = 'https://github.com/dimko33-lang/pi-web.git'
+REPOSITORY = '@@DIARY_OWNER@@/@@DIARY_REPO@@'
+REMOTE = 'https://github.com/'+REPOSITORY+'.git'
 STATE = Path('/var/lib/nikita-notes')
 CONFIG = Path('/etc/pi-web-instance/nikita-notes')
 NAME = r'[a-z0-9][a-z0-9-]{0,62}'
@@ -172,4 +173,4 @@ class Diary:
         commit, changed = self.publisher.publish(slug,files)
         db.execute('UPDATE draft SET receipt=? WHERE slug=?',(commit,slug))
         return {'commit':commit,'new_commit':changed,'path':prefix+'README.md',
-                'url':'https://github.com/dimko33-lang/pi-web/blob/'+commit+'/'+prefix+'README.md'}
+                'url':'https://github.com/'+REPOSITORY+'/blob/'+commit+'/'+prefix+'README.md'}

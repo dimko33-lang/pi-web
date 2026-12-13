@@ -1,10 +1,16 @@
-# Snapshot from the running reference
+# Что воспроизводит Pi Web v0.16.2-rc.8
 
-The production server was read only. The public distribution contains the implementation and service wiring, not a restored installation. Peer IDs, personal labels, prompts, access material, grants, sessions, worktrees, publication bodies and archives must come from the private instance. Both Telegram workers remain fenced on a clean host.
+Отправная точка — исполняемый код, маршруты и связи служб, а не копия сервера. [Состав установки](reference-install.md) объясняет, какие файлы разворачиваются и какие создаются заново. [Инструкция](ubuntu-install.md) описывает подключение собственных учётных записей.
 
-- The browser retains the live Profile and Chat editors, automatic persistence, conflict handling and the existing owner Backup endpoint. The OpenAI Pro/Plus control uses the existing owner-only launcher and Pi's native auth-store lock. No OAuth grant is packaged.
-- The original Nikita engine retains its same-chat pin and native reaction tools. Dim still uses its separately installed engine files and does not inherit these tools. Both account panels and their private stores stay separate.
-- The CurveLab runner, dependency proxy, release service and locked browser build inputs come from the live runner. The public workspace starts empty; the optional original editor becomes available when its private checkout and environment are restored. An empty host has no original upstream to select, so the existing publication state machine also accepts an initial 404.
-- Private hostnames and peer data are installer bindings, not constants. Disconnected individual profile slots use neutral display labels. Optional private content roots are exported once present; the public file boundary does not apply to a private Backup.
+| Компонент | Сохранено | Намеренное отличие чистой установки |
+|---|---|---|
+| Панель | Chat, Files, обе панели Profiles, общий Web, ревизии и автоматическое сохранение, история, поток, Stop и Resume | Случайная ссылка входа, нет сеансов, диалогов, личных инструкций или загруженных файлов |
+| Telegram | Разные движки Nikita и Dim, общие библиотеки, история, голоса, роли и инструменты. У Nikita есть собственная обработка закреплений, реакций, команд и журнала | Оба клиента остановлены и замаскированы. Именные слоты обезличены, чаты не привязаны, разрешения на отправку не наследуются |
+| Pi и внешние сервисы | Каталог моделей и политика инструментов, выбор своей авторизации, раздельные маршруты подписки и API, локальная речь и внешние медиасервисы | Нет действующей подписки, ключей, портретов или квот. Сетевые зависимости скачиваются при установке |
+| Память | Квитанции рабочих шагов, проверка источников и зависимостей, раздельные области Telegram, Web и мастерской | Пустые журналы. Нет автоматического запуска старых задач или переноса произвольных команд при восстановлении |
+| Мастерские | Два раздельных тома. В Git-мастерской Никиты — исходное дерево для разработки и тестов. В CurveLab — рабочая копия, опубликованный слот, проверка кандидата, предпросмотр, публикация, отзыв и откат | Рабочая копия не пуста, но отделена от исполняемого приложения. Нет личного проекта автора, приватной сцены, приглашений и прежней истории изменений |
+| CurveLab | Автономный редактор и отдельный сайт. В библиотеке опубликованной версии есть прежние работы и оба «Собора света» | Отдельный пароль. Закрытый режим по умолчанию. В публичном режиме просмотр не даёт прав редактирования или входа в панель |
+| Dots | MCP, OAuth, события, проверка пары «чат + сообщение» и нативный ответ | Новый набор ключей и баз, пустой список чатов, публикация отключена |
+| Notes, дневник, Backup | Читатель с постоянными адресами и 24 проверенными материалами, отдельные черновики, Git-издатель, защищённое резервирование и восстановление | Публичность другой статьи на одном сайте не является лицензией на её распространение. Нет закрытого каталога автора или доступа к его Git. Неполная конфигурация может блокировать Backup |
 
-See the release notes for the scope of the verification. Local installation does not validate live account access, a live Telegram session, production DNS, or a full restore of the original private data.
+Проверка с имитатором не подтверждает реальную отправку, биллинг или качество ответов провайдера. Успешная установка с тестовым сертификатом не проверяет ACME. Протокол и ограничения конкретной сборки приведены в [описании выпуска](https://github.com/dimko33-lang/pi-web/blob/v0.16.2-rc.8/docs/releases/v0.16.2-rc.8.md).

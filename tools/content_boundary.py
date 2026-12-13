@@ -16,6 +16,12 @@ JSON={'etc/nikita-home-save/projects.json','etc/pi-web-instance/model-catalog.js
 EDITOR_FILES={'package.json','package-lock.json','project/curvelab.html','public/loopform.html','public/shell.html','public/presence.js','public/favicon.svg','public/editor/chrome.css','public/editor/camera.js','public/editor/selection-hover.js','server/editor-auth.ts','server/main.ts','server/presence.ts'}
 EXAMPLES={'public/editor/examples/'+n+'.'+ext for n in ('night-optics','gravitational-lens','tidal-observatory','vira') for ext in ('json','svg')}
 
+EDITOR_FILES.update({'AGENTS.md','README.md','INSTALL.md','deploy/README.md','docs/CODE-MAP.md','docs/EDITOR-AUDIT.md','docs/notes/editor.md','docs/notes/camera.md','docs/notes/selection.md','docs/notes/collaboration.md'})
+EDITOR_FILES.update('tests/'+name for name in ('camera.cjs','chrome-browser.mjs','editor-audit.mjs','geometry-regressions.cjs','standalone.mjs'))
+EXAMPLES.update('tests/'+name for name in ('build-glass.cjs','dependent-curves.cjs','lens-browser.mjs','light-browser.mjs','night-optics-browser.mjs','optics.cjs','tidal-browser.mjs','vira-browser.mjs','build-cathedral.py'))
+EXAMPLES.update('public/editor/'+name for name in ('glass-curves.js','light-panel.css','light-panel.js','light-theatre.js'))
+EXAMPLES.update('public/editor/examples/'+name for name in ('cathedral.json','cathedral.svg','cathedral.png','vespers.json','vespers.js','vespers-A.svg','vespers-B.svg'))
+
 def check_public_path(name):
     p=PurePosixPath(name)
     if p.is_absolute() or '..' in p.parts or str(p)!=name:raise ValueError('Invalid public source path')

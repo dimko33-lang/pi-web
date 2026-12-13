@@ -9,7 +9,7 @@
   "dynamicPaths": ["(?:var/lib/(?:private/)?|etc/)(?:nikita-|pi-nikita-|pi-web-|curvelab-)[a-zA-Z0-9_.@-]+(?:/[^/]+)*"],
   "pathBoundaries": [
     "srv/pi-workspaces", "srv/nikita-projects", "opt", "var/www", "usr/local/lib",
-    "etc/pi-web-instance", "etc/pi-web-speech", "etc/nginx/conf.d/nikita-salon-access.conf", "etc/curvelab-editor.env",
+    "etc/pi-web-instance", "etc/opt/nikita-dots-chats.json", "etc/pi-web-speech", "etc/nginx/conf.d/nikita-salon-access.conf", "etc/curvelab-editor.env",
     "etc/credstore.encrypted", "etc/credstore", "etc/nikita-home-save", "usr/lib/credstore.encrypted", "usr/lib/credstore",
     "var/lib/pi-browser-admin", "var/lib/pi-telegram-accounts"
   ],
@@ -94,7 +94,7 @@
     "curvelab-runner": ["etc/curvelab-route", "etc/tmpfiles.d/pi-curvelab-web.conf", "etc/tmpfiles.d/nikita-owner-json.conf", "usr/local/lib/pi-curvelab", "usr/local/lib/pi-project-storage.py", "usr/local/lib/curvelab-relay.cjs", "usr/local/lib/curvelab-http-relay.cjs", "usr/local/lib/curvelab-deps.py", "usr/local/lib/curvelab-release.py", "usr/local/lib/curvelab-runner.py"],
     "browser-admin": ["srv/pi-workspaces/browser", "usr/local/sbin/pi-web-launch", "etc/sudoers.d/pi-browser-launch", "var/lib/pi-browser-admin"],
     "telegram-accounts": ["var/lib/pi-telegram-accounts", "etc/pi-web-instance", "usr/local/lib/pi-telegram", "etc/tmpfiles.d/pi-tg-panel-dim.conf"],
-    "installed-components": ["usr/local/lib/pi-tools", "usr/local/lib/pi-owner-auth", "usr/local/lib/pi-nikita-notes", "usr/local/lib/nikita-notes-publisher", "usr/local/lib/nikita-history-view.py", "opt/nikita-dots-pilot"]
+    "installed-components": ["etc/opt/nikita-dots-chats.json", "usr/local/lib/pi-tools", "usr/local/lib/pi-owner-auth", "usr/local/lib/pi-nikita-notes", "usr/local/lib/nikita-notes-publisher", "usr/local/lib/nikita-history-view.py", "opt/nikita-dots-pilot"]
   },
   "optionalRoots": ["etc/pi-web-speech", "opt/nikita-circle-reserve", "opt/pi-web-heygen-@@INSTANCE@@", "etc/pi-web-instance/nikita-notes/consents.json", "root/.pi/agent/auth.json"]
 }

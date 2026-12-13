@@ -10,7 +10,7 @@ B='/srv/pi-workspaces/browser/rootfs'
 APP=B+'/opt/pi-web'
 DATA='/srv/pi-workspaces/nikita/rootfs/opt/pi-web/data'
 STATE='/var/lib/pi-web-installer'
-VERSION='0.16.2-rc.7'
+VERSION='0.16.2-rc.8'
 RELEASE='/opt/pi-web-release-'+VERSION
 DEFAULTS=META/'reference-defaults.json'
 
@@ -39,13 +39,28 @@ def new_instance(domain,override=None):
     if override is not None and not isinstance(override,dict):raise ValueError('Invalid private bindings')
     values=dict(override or {})
     private={k:values.pop(k,None) for k in ('PERSONAL_DM_ID','SECOND_DM_ID')}
+    also=values.pop('DOTS_ALSO',[])
     if set(values)-set(raw):raise ValueError('Unknown private binding')
     raw.update(values)
     # Validate the IDs together but do not render named DM IDs into code.
     bindings({**schema,**dict.fromkeys(private,'integer')},{**raw,**private})
+    diary=(raw['DIARY_OWNER'],raw['DIARY_REPO'])
+    if diary!=('-','-') and not all(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,99}',part) for part in diary):
+        raise ValueError('Provide both GitHub diary components or neither')
+    if raw['DOTS_HANDLE']!='-' and not re.fullmatch('[a-z][a-z0-9_]{3,28}bot',raw['DOTS_HANDLE']):
+        raise ValueError('Expected a lowercase Telegram bot username without @')
+    # A group binding alone never subscribes the Dots bridge to that group.
+    groups={e['binding'] for e in load(DEFAULTS)['accounts']['nikita']['catalog'] if e['kind']=='group'}
+    if not isinstance(also,list) or not all(isinstance(k,str) and k in groups-{'PROJECT_PEER'} and raw[k] for k in also) or len(also)!=len(set(also)):
+        raise ValueError('DOTS_ALSO requires distinct bound group names')
+    home=raw['PROJECT_PEER'] if raw['DOTS_HANDLE']!='-' else None
+    if also and not home:raise ValueError('Additional chats require PROJECT_PEER and DOTS_HANDLE')
+    if home and any(not re.fullmatch('100[0-9]{7,15}',peer) for peer in [home,*(raw[k] for k in also)]):
+        raise ValueError('Dots requires full Telegram channel peers')
+    dots={'home':'-'+home if home else None,'also':['-'+raw[k] for k in also]}
     names=[raw[k] for k in hosts if k!='FORMER_PANEL_HOST']
     if len(names)!=len(set(names)):raise ValueError('TLS virtual hosts must be distinct')
-    return {'bindings':raw,'private':private,'panelPassword':secrets.token_urlsafe(32),
+    return {'bindings':raw,'private':private,'dots':dots,'panelPassword':secrets.token_urlsafe(32),
             'entryKey':secrets.token_urlsafe(32),'editorPassword':secrets.token_urlsafe(32)}
 
 def catalog(cfg,account='nikita'):
@@ -62,6 +77,7 @@ def seeds(cfg):
     out={}; source=load(DEFAULTS); inst='/etc/pi-web-instance'
     def put(p,s,mode=0o600,u='root',g='root'):
         out[p]=((s if isinstance(s,str) else json.dumps(s,ensure_ascii=False))+'\n',mode,u,g)
+    put('/etc/opt/nikita-dots-chats.json',cfg['dots'],0o640,'root','www-data')
     put(B+'/etc/pi-web.env','PI_WEB_PASSWORD='+cfg['panelPassword'])
     put(B+'/etc/site-entry.json',{'key':cfg['entryKey'],'apps':[{'path':'/','url':'http://127.0.0.1:5670/','key':cfg['panelPassword'],'cookie':'cl_sid','check':'/api/settings'}]},0o640,'root','pi-browser')
     # Load AFTER the EnvironmentFile reset in 95-browser-admin.conf.

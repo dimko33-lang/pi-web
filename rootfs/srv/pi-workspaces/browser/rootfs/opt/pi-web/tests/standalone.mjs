@@ -9,12 +9,16 @@ try {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  if (process.env.CHAT_TEST_KEY) {
+    assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
+    assert.equal((await page.goto(origin + '/?key=' + encodeURIComponent(process.env.CHAT_TEST_KEY))).status(), 200);
+  }
   let response;
   for (const route of ['/api/scene', '/api/snapshots', '/api/presence', '/shell', '/loopform', '/api/project/pi-web.html']) {
     response = await page.request.get(origin + route);
     assert.equal(response.status(), 404, route);
   }
-  await page.goto(origin);
+  assert.equal((await page.goto(origin)).status(), 200);
   await page.waitForFunction(() => document.querySelector('#chatUsage .us-model')?.textContent.trim());
   assert.equal(await page.locator('#chatInput').count(), 1);
   assert.equal(await page.locator('#frame').count(), 0);

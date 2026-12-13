@@ -85,7 +85,7 @@ def bindings(schema, values):
             if not re.fullmatch('100[1-9][0-9]+',peer):raise ValueError('Expected a channel peer for '+k)
             v[k]=peer[3:]
         if t=='venv-instance':v[k]=digest(VENV.encode())[:12]
-        if t=='host-regex':v[k]=v['PANEL_HOST'].replace('.',r'\.')
+        if t=='host-regex':v[k]=v[k.removesuffix('_PATTERN')+'_HOST'].replace('.',r'\.')
     return v
 
 def stage(manifest, values, target):

@@ -10,7 +10,7 @@ import unittest
 
 LIB=Path(__file__).resolve().parents[1]/'rootfs/usr/local/lib'
 sys.path[:0]=[str(LIB/'pi-nikita-notes'),str(LIB/'nikita-notes-publisher')]
-from publisher import Diary, GitNotes, NotesError, BRANCH, PREFIX
+from publisher import Diary, GitNotes, NotesError, BRANCH, PREFIX, REPOSITORY
 from notes_publisher import publication
 
 JPEG = b'\xff\xd8\xfffixture\xff\xd9'
@@ -64,7 +64,7 @@ class Notes(unittest.TestCase):
             self.go('publish',slug=slug,revision=3,assets=['sketch.jpg'])
         r=self.go('publish',slug=slug,revision=4,assets=['sketch.jpg','voice.ogg']); h=r['commit']
         self.assertTrue(r['new_commit']); self.assertEqual(self.g.head(),h)
-        self.assertEqual(r['url'],f'https://github.com/dimko33-lang/pi-web/blob/{h}/{PREFIX}{slug}/README.md')
+        self.assertEqual(r['url'],f'https://github.com/{REPOSITORY}/blob/{h}/{PREFIX}{slug}/README.md')
         self.assertTrue(self.g.git('rev-list','--parents','-n1',h).decode().endswith(self.seed+'\n'))
         self.assertEqual(set(self.g.tree(h)),{PREFIX+'.gitkeep',*(PREFIX+slug+'/'+x for x in ('README.md','sketch.jpg','voice.ogg'))})
         self.assertFalse(self.go('publish',slug=slug,revision=4,assets=['voice.ogg','sketch.jpg'])['new_commit'])
@@ -89,7 +89,7 @@ class Notes(unittest.TestCase):
         with self.assertRaises(NotesError): self.go('publish',slug=slug,revision=1,assets=['unrelated.jpg'])
         with self.assertRaises(NotesError): self.g.publish(slug,{'outside.txt':b'Bad'})
         with self.assertRaises(NotesError): self.g.publish(slug,{PREFIX+'elsewhere/README.md':b'Bad'})
-        self.g.git('push','--force',str(self.remote),self.main+':'+BRANCH)
+        subprocess.run(['git','--git-dir',str(self.remote),'update-ref',BRANCH,self.main],check=True)
         with self.assertRaisesRegex(NotesError,'Unexpected path'):
             self.go('publish',slug=slug,revision=1,assets=[])
 

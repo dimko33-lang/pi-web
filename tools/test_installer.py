@@ -94,8 +94,17 @@ def main():
             path=lib+'/'+name
             assert mf['files'][path]['mode']=='0644' and ownership['files'][path]=={'mode':'0644','user':'root','group':'root'}
     assert all(seed[n][1] in (0o600,0o640) for n in [B+'/etc/site-entry.json',B+'/etc/pi-web.env']);assert not any(p.endswith(('.session','/telegram-client.json','/telegram-enrolled','/auth.json','/google-key','/anam-key','/heygen-key')) for p in seed)
+    allow='/etc/opt/nikita-dots-chats.json'
+    assert json.loads(seed[allow][0])=={'home':None,'also':[]} and seed[allow][1:]==(0o640,'root','www-data')
+    group={'PROJECT_PEER':'1002000000001','LAB_PEER':'1002000000002','DOTS_HANDLE':'fixturebot'}
+    multiple=instance('install.example',dict(group,DOTS_ALSO=['LAB_PEER']))
+    assert json.loads(seeds(multiple)[allow][0])=={'home':'-1002000000001','also':['-1002000000002']}
+    for bad in (['OWNER_ID'],['LAB_PEER']*2,['LC_PEER'],['PROJECT_PEER'],['unknown'],True):
+        rejected(lambda:instance('install.example',dict(group,DOTS_ALSO=bad)))
+    rejected(lambda:instance('install.example',{'DIARY_OWNER':'example'}))
+    rejected(lambda:instance('install.example',{'DIARY_OWNER':'example','DIARY_REPO':'../other'}))
     entries=catalog(cfg)
-    assert [p['label'] for p in entries]==['Pi Web','CurveLab','ARRI','LightCone','Soul Lake','My Simeiz','Salon Niki','My DM','Other DMs','Alexey Belykh','Olga']
+    assert [p['label'] for p in entries]==['Pi Web','CurveLab','ARRI','LightCone','Soul Lake','My Simeiz','Salon Niki','My DM','Other DMs','Personal DM 1','Personal DM 2']
     assert all(p['chatId'] is None for p in entries) and cfg['bindings']['OWNER_ID'] is None
     assert seed[APP+'/data/browser-model.txt'][0].startswith('openai/')
     profiles=json.loads(seed[DATA+'/conversation-profiles.json'][0])['profiles']
@@ -105,7 +114,7 @@ def main():
         assert not any(p.get(k) for k in ('character','basePrompt','customPrompt','tail','nikitaRules','nikitaCharacter','publicNotes','root'))
     assert not any('identity-bound' in path or 'user0.json' in path for path in seed)
     bound=instance('install.example',{'LAB_PEER':'1002000009876','PERSONAL_DM_ID':'142','SECOND_DM_ID':'143'})
-    assert [(p['label'],p['chatId']) for p in catalog(bound) if p['chatId']]==[('CurveLab',-1002000009876),('Alexey Belykh',142),('Olga',143)]
+    assert [(p['label'],p['chatId']) for p in catalog(bound) if p['chatId']]==[('CurveLab',-1002000009876),('Personal DM 1',142),('Personal DM 2',143)]
     assert 'dm_142' in json.loads(seeds(bound)[DATA+'/conversation-profiles.json'][0])['profiles']
     assert seed[DATA+'/conversation-profiles.json'][1:]==(0o640,'pi-browser','pi-nikita')
     for name in TELEGRAM:

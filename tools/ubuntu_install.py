@@ -42,7 +42,7 @@ def preflight():
     if shutil.disk_usage('/').free<18*1024**3:raise ValueError('At least 18 GiB free on the root volume required')
     reserved=[RELEASE,CL,SHARED_LIB,'/srv/pi-workspaces','/srv/nikita-projects','/root/PiWebRuntime','/etc/nginx','/etc/letsencrypt','/etc/pi-web-instance','/usr/local/bin/node','/usr/local/bin/pi','/var/lib/docker','/etc/curvelab-editor.env']
     manifest=load(META/'source.json');reserved += ['/'+k.split('/')[0]+'/'+k.split('/')[1] for k in manifest['files'] if k.startswith('opt/') and '@@' not in k];reserved+=['/opt/node22','/opt/nikita-web-venv','/opt/nikita-web-browsers','/opt/pi-browsers'];reserved+=['/'+k for k in (*manifest['files'],*manifest['links']) if '@@' not in k]
-    reserved += ['/opt/nikita-dots-pilot','/opt/curvelab-editor','/etc/tmpfiles.d/nikita-owner-json.conf',
+    reserved += ['/etc/opt/nikita-dots-chats.json','/opt/nikita-dots-pilot','/opt/curvelab-editor','/etc/tmpfiles.d/nikita-owner-json.conf',
                  '/etc/tmpfiles.d/pi-curvelab-web.conf','/usr/local/lib/pi-curvelab','/usr/local/lib/pi-project-storage.py']
     reserved += ['/var/lib/pi-telegram-accounts','/usr/local/lib/pi-telegram','/usr/local/lib/pi-owner-auth','/var/lib/curvelab-sandbox','/var/lib/pi-browser-admin','/var/lib/nikita-home-save','/etc/pi-web-speech','/opt/nikita-circle-reserve','/etc/curvelab-route','/var/lib/nikita-publications','/var/lib/nikita-salon-history','/var/lib/nikita-salon-piwep','/var/lib/nikita-science','/var/lib/nikita-image']
     reserved += [str(p) for pattern in ('/opt/pi-web-*','/var/lib/nikita-*','/var/www/pi-web-*','/home/*/PiWebRuntime','/etc/systemd/system/*nikita*','/etc/systemd/system/pi-web-*') for p in P('/').glob(pattern[1:])]
@@ -103,9 +103,6 @@ def copy_payload(v):
             if ((n.endswith('/46-arri-site.conf') and v['ARRI_PEER']=='0') or (n.endswith('/47-pi-web-site.conf') and v['PROJECT_PEER']=='0')):data=b'[Service]\n# No publishing mount without an explicitly bound group.\n'
             if n.startswith('etc/nginx/sites-available/'):
                 data=re.sub(rb'/etc/letsencrypt/live/[^/\s]+/',b'/etc/letsencrypt/live/pi-web-instance/',data)
-            # No Telegram publication or credential loading on first boot.
-            if n.endswith('/55-room-exchange.conf'):
-                data=b'[Service]\nEnvironment=DOTS_WORKER_EXCHANGE=1\nEnvironment=DOTS_ROOM_PUBLICATION=0\n'
             write(dest,data,int(item['mode'],8),info['user'],info['group'])
         for n,target in mf['links'].items():
             p=P('/')/sub(n,v);to=sub(target,v);p.parent.mkdir(parents=True,exist_ok=True)
@@ -154,6 +151,7 @@ def init_state(cfg):
     for n in ('data','.snapshots'):directory(CL+'/live-data/'+n,0o700,'1000','1000')
     for p,(text,mode,u,g) in seeds(cfg).items():
         if not P(p).exists():write(p,text,mode,u,g)
+    run('setfacl','-m','u:pi-nikita:r--','/etc/opt/nikita-dots-chats.json')
     run('setfacl','-m','u:pi-browser:--x',TG)
     run('setfacl','-m','u:pi-browser:r--',TG+'/working-rules.md')
     # The panel owns the profile file; the worker reads it and uses the scoped socket to request changes.
@@ -211,7 +209,7 @@ def runtimes(v):
         with path.open('rb') as f:
             while chunk:=f.read(1024*1024):h.update(chunk)
         if h.hexdigest()!=meta['sha256']:raise ValueError('Installed binary mismatch: '+str(path))
-    science='pi-web-science:'+VERSION;run('docker','build','-t',science,'/opt/nikita-science');write('/opt/nikita-science/image-id',run('docker','image','inspect','--format','{{.Id}}',science,out=True),0o644)
+    science='pi-web-science:'+VERSION;run('docker','build','-t',science,'-t','nikita-science:locked','/opt/nikita-science');write('/opt/nikita-science/image-id',run('docker','image','inspect','--format','{{.Id}}',science,out=True),0o644)
     run('docker','build','-t','curvelab-project-runtime:stage',CL+'/runner-build');run('systemctl','daemon-reload')
 
 def init_workshop():
@@ -321,7 +319,7 @@ def activate(cfg,v):
     for host,path,allowed in [(v['EDITOR_HOST'],'/',('401',)),(v['SITE_HOST'],'/nikita/data/index.json',('200',)),(v['PANEL_HOST'],'/api/project/download/source',('401','403'))]:
         status=run('curl','-sS','--noproxy','*','--max-time','8','--cacert','/etc/letsencrypt/live/pi-web-instance/fullchain.pem','--resolve',host+':443:127.0.0.1','-o','/dev/null','-w','%{http_code}','https://'+host+path,out=True)
         if status not in allowed:raise RuntimeError('Unexpected fresh-host route status: '+path+' ('+status+')')
-    write(S/'access.txt','https://'+v['PANEL_HOST']+'/?key='+cfg['entryKey']+'\n');directory('/root/PiWebRuntime/bin',0o700);write('/root/PiWebRuntime/bin/nikita-telegram','#!/bin/sh\nexec systemctl status tg-agent --no-pager\n',0o700)
+    write(S/'access.txt','https://'+v['PANEL_HOST']+'/?key='+cfg['entryKey']+'\n')
     # Expose only the version, not the installer state directory with private inputs.
     write('/opt/workspace-branding/installed-release',(S/'version').read_bytes(),0o644)
 

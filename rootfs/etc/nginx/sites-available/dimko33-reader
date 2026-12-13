@@ -74,7 +74,7 @@ server {
     gzip_vary on;
     gzip_types application/json application/javascript text/javascript text/css;
     include /etc/nginx/snippets/nikita-public-site.conf;
-    location = /install { return 302 https://raw.githubusercontent.com/dimko33-lang/pi-web/1b4140dd33f848fba38f2dde202f7d2cf58dda60/docs/install.sh; }
+    location = /install { return 302 https://dimko33-lang.github.io/pi-web/install.sh; }
     location = /install-singularity {
         if ($d33_singularity_asset = "") { return 404; }
         default_type text/plain;
