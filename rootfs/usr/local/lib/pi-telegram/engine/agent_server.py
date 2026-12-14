@@ -10,6 +10,7 @@ import re
 import signal
 import sys
 from agent_runtime import Runtime, AUTHORIZED_CHATS, CURVELAB_CHAT_ID
+import telegram_quote as tq
 from telegram_blocks import message_parts, verify_blocks
 from urllib.parse import urlparse
 
@@ -69,7 +70,7 @@ def telegram_ref(ref):
     raise ValueError('Уточни чат ссылкой или @именем.')
 
 
-def describe_message(msg):
+def describe_message(msg, *, include_quote=True):
     sender = getattr(msg, 'sender', None)
     name = utils.get_display_name(sender) if sender else str(msg.sender_id)
     text = msg.message or ''
@@ -84,10 +85,11 @@ def describe_message(msg):
     if not text.strip():
         text = '[Служебное сообщение или объект без текста]' 
     return {'id': msg.id, 'sender': name, 'date': str(msg.date),
-            'reply_to': msg.reply_to_msg_id, 'text': text[:12000]}
+            'reply_to': msg.reply_to_msg_id,
+            **(tq.history_fields(msg, getattr(msg, 'chat_id', None)) if include_quote else {}), 'text': text[:12000]}
 
 
-async def read_chat(client, state, reference=None, limit=15, offset_id=0):
+async def read_chat(client, state, reference=None, limit=15, offset_id=0, *, quote_peer=None, since=0):
     if isinstance(offset_id, bool) or not isinstance(offset_id, int) or offset_id < 0:
         raise ValueError('offset_id must be a non-negative integer')
     focus = state.get('focus')
@@ -107,7 +109,7 @@ async def read_chat(client, state, reference=None, limit=15, offset_id=0):
     target = None
     if message_id:
         target = await client.get_messages(entity, ids=message_id)
-        if not target:
+        if not target or target.chat_id != chat_id or target.id != message_id:
             raise ValueError('Сообщение по ссылке удалено или недоступно.')
         if isinstance(getattr(target, 'action', None), types.MessageActionTopicCreate):
             topic_id = target.id
@@ -125,9 +127,9 @@ async def read_chat(client, state, reference=None, limit=15, offset_id=0):
     if target and not offset_id:
         if target.id not in {m.id for m in messages}:
             messages.append(target)
-        if target.reply_to_msg_id and target.reply_to_msg_id not in {m.id for m in messages}:
+        if tq.local(target,chat_id) and target.reply_to_msg_id and target.reply_to_msg_id not in {m.id for m in messages}:
             parent = await client.get_messages(entity, ids=target.reply_to_msg_id)
-            if parent:
+            if tq.matches(target,chat_id,parent):
                 messages.append(parent)
     if topic_title:
         title += ' / ' + topic_title
@@ -138,7 +140,8 @@ async def read_chat(client, state, reference=None, limit=15, offset_id=0):
             'page_count': len(page),
             'next_offset_id': min((m.id for m in page), default=None),
             'exhausted': len(page) < limit,
-            'messages': [describe_message(m) for m in messages]}
+            'messages': [describe_message(m, include_quote=quote_peer==chat_id and not getattr(entity,'noforwards',False)
+                                        and m.date.timestamp()*1000 >= (since or 0)) for m in messages if m.chat_id==chat_id]}
 
 
 class ModelError(RuntimeError):

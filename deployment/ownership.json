@@ -185,6 +185,11 @@
       "mode": "0755",
       "user": "curvelab-editor"
     },
+    "opt/nikita-alexandria": {
+      "group": "pi-nikita",
+      "mode": "0750",
+      "user": "root"
+    },
     "opt/nikita-circle-reserve": {
       "group": "root",
       "mode": "0755",
@@ -1136,6 +1141,91 @@
       "group": "curvelab-editor",
       "mode": "0644",
       "user": "curvelab-editor"
+    },
+    "opt/nikita-alexandria/catalog.py": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/group_catalog.py": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/library.py": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/meridian.py": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/room_features.py": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/room_import.py": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/room_index.py": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/room_research.py": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/room_studies.py": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/room_updates.py": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/schema.sql": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/source.py": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/storage.py": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/sync.py": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/synthetic.py": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/tool.json": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
+    },
+    "opt/nikita-alexandria/worker.py": {
+      "group": "pi-nikita",
+      "mode": "0640",
+      "user": "root"
     },
     "opt/nikita-circle-reserve/circle_match.py": {
       "group": "root",
@@ -2287,6 +2377,11 @@
       "mode": "0600",
       "user": "pi-nikita"
     },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/alexandria_turn.py": {
+      "group": "pi-nikita",
+      "mode": "0600",
+      "user": "pi-nikita"
+    },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/approval_state.py": {
       "group": "pi-nikita",
       "mode": "0600",
@@ -2328,6 +2423,11 @@
       "user": "pi-nikita"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/curve_window.py": {
+      "group": "pi-nikita",
+      "mode": "0600",
+      "user": "pi-nikita"
+    },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/document_reader.py": {
       "group": "pi-nikita",
       "mode": "0600",
       "user": "pi-nikita"
@@ -2407,6 +2507,11 @@
       "mode": "0600",
       "user": "pi-nikita"
     },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/owner_control.py": {
+      "group": "pi-nikita",
+      "mode": "0600",
+      "user": "pi-nikita"
+    },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/participant_memory.py": {
       "group": "pi-nikita",
       "mode": "0644",
@@ -2467,10 +2572,25 @@
       "mode": "0600",
       "user": "pi-nikita"
     },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/room_navigation.py": {
+      "group": "pi-nikita",
+      "mode": "0600",
+      "user": "pi-nikita"
+    },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/room_queries.py": {
+      "group": "pi-nikita",
+      "mode": "0600",
+      "user": "pi-nikita"
+    },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/room_rich_pins.py": {
       "group": "root",
       "mode": "0644",
       "user": "root"
+    },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/room_sync.py": {
+      "group": "pi-nikita",
+      "mode": "0600",
+      "user": "pi-nikita"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/send_art.py": {
       "group": "pi-nikita",
@@ -2513,6 +2633,11 @@
       "user": "pi-nikita"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/telegraph_publish.py": {
+      "group": "pi-nikita",
+      "mode": "0600",
+      "user": "pi-nikita"
+    },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/text_extract.py": {
       "group": "pi-nikita",
       "mode": "0600",
       "user": "pi-nikita"
@@ -2958,6 +3083,11 @@
       "user": "root"
     },
     "usr/local/lib/pi-telegram/telegram_context.py": {
+      "group": "root",
+      "mode": "0644",
+      "user": "root"
+    },
+    "usr/local/lib/pi-telegram/telegram_quote.py": {
       "group": "root",
       "mode": "0644",
       "user": "root"

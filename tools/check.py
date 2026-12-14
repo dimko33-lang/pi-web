@@ -118,8 +118,8 @@ def check(d,schema,manifest):
         if f.is_file() and not f.is_symlink():assert not re.search(rb'@@[A-Z][A-Z_0-9]*@@',f.read_bytes()),f
     card=(d/'var/www/pi-web-card/home.html').read_text();csp=(ng/'sites-available/dimko33-reader').read_text()
     from install_config import VERSION
-    notes=f'https://github.com/dimko33-lang/pi-web/blob/v{VERSION}/README.md#что-нового-в-этом-выпуске'
-    assert f'href="{notes}">v{VERSION} · Release notes</a>' in card
+    notes=f'https://github.com/dimko33-lang/pi-web/releases/tag/v{VERSION}'
+    assert f'href="{notes}">v{VERSION} · Александрия</a>' in card
     assert f'/blob/v{VERSION}/docs/ubuntu-install.md' in card
     assert 'location = /install { return 302 https://dimko33-lang.github.io/pi-web/install.sh; }' in csp
     assert 'PiWebRuntime' not in card and '/uninstall.sh' not in card

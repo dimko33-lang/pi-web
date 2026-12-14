@@ -9,7 +9,9 @@ from pathlib import Path
 import re
 import signal
 import sys
-from agent_runtime import Runtime, AUTHORIZED_CHATS, CURVELAB_CHAT_ID
+from agent_runtime import Runtime, AUTHORIZED_CHATS, CURVELAB_CHAT_ID, PUBLIC_CHAT_ID, channel_reply_policy
+import room_sync
+from telegram_quote import history_fields
 from reaction_followup import ReactionFollowup
 from telegram_blocks import message_parts, verify_blocks
 from urllib.parse import urlparse
@@ -55,7 +57,7 @@ def describe_message(msg):
     if not text.strip():
         text = '[Служебное сообщение или объект без текста]' 
     return {'id': msg.id, 'sender': name, 'date': str(msg.date),
-            'reply_to': msg.reply_to_msg_id, 'text': text[:12000]}
+            'reply_to': msg.reply_to_msg_id, **history_fields(msg, getattr(msg, 'chat_id', None)), 'text': text[:12000]}
 
 
 async def read_chat(client, state, reference=None, limit=15, offset_id=0, *, origin=None):
@@ -600,6 +602,15 @@ async def poll_project_channel(client, runtime, after_id, chat_id=-@@PROJECT_PEE
         try:
             await channel_maintenance(client, runtime, after_id, chat_id)
             messages = await client.get_messages(chat_id, min_id=after_id, limit=30, reverse=True)
+            # If push missed an entire batch, do not answer twenty earlier
+            # questions before inspecting the owner's stop. Same dedup as push.
+            for message in messages:
+                if message.sender_id == OWNER_ID and not message.out and chat_id in AUTHORIZED_CHATS:
+                    policy = channel_reply_policy(chat_id)
+                    if policy:
+                        event = events.NewMessage.Event(message)
+                        event._set_client(client)
+                        await runtime.owner_command(event, policy, preempt_only=True)
             for message in messages:
                 event = events.NewMessage.Event(message)
                 event._set_client(client)
@@ -647,6 +658,9 @@ async def main():
     latest = await client.get_messages(-@@PROJECT_PEER@@, limit=1)
     after_id = latest[0].id if latest else 0
     poll_task = asyncio.create_task(poll_project_channel(client, runtime, after_id))
+    index_tasks = [asyncio.create_task(room_sync.run(client, source.peer, OWNER_ID, delay=7*i),
+                                       name=source.key+'-index')
+                   for i,source in enumerate(room_sync.catalog.GROUPS.values()) if source.peer in AUTHORIZED_CHATS]
     lightcone_task = asyncio.create_task(poll_lightcone(client, runtime))
     curvelab_task = None
     try:
@@ -662,7 +676,7 @@ async def main():
         await client.run_until_disconnected()
     finally:
         poll_task.cancel()
-        tasks = [task for task in (poll_task, lightcone_task, curvelab_task) if task]
+        tasks = [task for task in (poll_task, lightcone_task, curvelab_task, *index_tasks) if task]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)

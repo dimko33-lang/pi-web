@@ -2,6 +2,7 @@
 import asyncio
 import re
 from telethon import functions, types, utils
+from telegram_quote import history_fields
 
 
 def public(chat):
@@ -25,10 +26,11 @@ async def search(client, origin, current_id, enabled, since, query, channel=None
             uname = getattr(source, 'username', None)
             rows = []
             async for m in client.iter_messages(source, search=query.strip(), limit=limit, reverse=earliest, max_id=current_id if same else 0):
-                if same and (m.id >= current_id or m.date.timestamp()*1000 < since): continue
+                if m.chat_id != pid or same and (m.id >= current_id or m.date.timestamp()*1000 < since): continue
                 if not m.raw_text or getattr(m,'noforwards',False): continue
                 base = 'https://t.me/'+uname if uname else ('https://t.me/c/'+str(-pid-1000000000000) if pid < -1000000000000 else None)
-                rows.append({'channel':getattr(source,'title','current conversation'),'id':m.id,'date':m.date.isoformat(),'text':m.raw_text[:1000],'url':base+'/'+str(m.id) if base else None})
+                rows.append({'channel':getattr(source,'title','current conversation'),'id':m.id,'date':m.date.isoformat(),'text':m.raw_text[:1000],'url':base+'/'+str(m.id) if base else None,
+                             **(history_fields(m,pid) if same else {})})
             return rows
 
         if channel == 'subscriptions':

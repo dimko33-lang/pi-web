@@ -118,6 +118,7 @@ def init_state(cfg):
     directory('/etc/pi-web-instance',0o711)
     directory('/var/lib/nikita-notes',0o700)
     run('systemctl','mask',*TELEGRAM)
+    directory(TG+'/alexandria-data',0o700,'pi-nikita','pi-nikita')
     directory('/opt/curvelab-editor/data',0o700,'curvelab-editor','curvelab-editor')
     directory('/opt/curvelab-editor/project',0o755,'curvelab-editor','curvelab-editor')
     for p in [B+'/root',B+'/root/.pi/agent',APP+'/sessions',APP+'/data',B+'/opt/projects']:directory(p,0o700,'pi-browser','pi-browser')
@@ -198,6 +199,8 @@ def runtimes(v):
     deps=load(META/'dependencies.json');hey='/opt/pi-web-heygen-'+v['INSTANCE'];venvs={'image':'/opt/nikita-image/venv','web':'/opt/nikita-web-venv','telegram':TG+'/venv','circle':'/opt/nikita-circle-reserve/venv','heygen':hey+'/venv'}
     for name,dest in venvs.items():
         run('/usr/bin/python3','-m','venv',dest);req=S/(name+'.lock');write(req,''.join(k+'=='+val+'\n' for k,val in deps['packages.'+name].items() if k!='pip'));run(dest+'/bin/python','-m','pip','install','--no-input','-r',req)
+    import alexandria_runtime
+    alexandria_runtime.install(run, TG, S)
     run('/opt/nikita-web-venv/bin/python','-m','playwright','install','--with-deps','chromium',env={**ENV,'PLAYWRIGHT_BROWSERS_PATH':'/opt/nikita-web-browsers'})
     for n in ('voice_assets.py','speech_assets.py'):run(TG+'/venv/bin/python','-I','-B',str(REPO/'rootfs'/TG[1:]/n))
     for dest in (engine+'/venv','/var/lib/pi-telegram-accounts/dim/state/venv'):

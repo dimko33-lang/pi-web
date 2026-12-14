@@ -7,6 +7,7 @@ import time
 from group_photos import GroupPhotos, photo_key
 from rich_replies import message_text
 from voice_history import voice_history_text
+from telegram_quote import history_fields
 from telethon import utils
 
 log = logging.getLogger(__name__)
@@ -125,8 +126,9 @@ def _clip(text):
 def _row(db, m, role, peer, include_photos):
     text = voice_history_text(db, peer, m, message_text(m).strip())
     photo = include_photos and photo_key(m) is not None
-    if not text and not photo: return None
-    row={'id':m.id,'role':role,'sender_id':m.sender_id,'text':_clip(text)}
+    focus=history_fields(m,peer)
+    if not text and not photo and not focus: return None
+    row={'id':m.id,'role':role,'sender_id':m.sender_id,'text':_clip(text),**focus}
     if photo: row['_source']=m  # The exact snapshot for this row; serialized only as a boolean marker.
     parent=_parent(m,peer)
     if parent: row['reply_to']=parent

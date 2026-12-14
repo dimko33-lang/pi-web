@@ -13,6 +13,7 @@ import sqlite3
 import time
 from model_settings import PANEL, selected_settings, personality_snapshot, memory_snapshot
 from telegram_context import recent_dialogue, with_dialogue
+import telegram_quote as tq
 from turn_wait import collect_pi, PiIdleTimeout, reap_pi
 from conversation_profiles import (profile_for_chat, profile_for_private, profile_memory, profile_model, inherited_instructions, CURVELAB_CHAT_ID, SIMEIZ_CHAT_ID, SALON_CHAT_ID,
                                    addressing_snapshot, name_addressed, ADDRESSING_INSTRUCTIONS, NO_REPLY)
@@ -416,7 +417,8 @@ class Runtime:
         if action == 'telegram_read' and ctx.get('channel'):
             if str(params.get('chat') or '') and not re.fullmatch(r'[^\s]{1,200}', str(params.get('chat'))):
                 raise ValueError('Неверная ссылка на чат.')
-            result = await self.bot.read_chat(self.client,state,params.get('chat'),self.bot.read_limit(params.get('limit')), offset_id=params.get('offset_id', 0))
+            result = await self.bot.read_chat(self.client,state,params.get('chat'),self.bot.read_limit(params.get('limit')), offset_id=params.get('offset_id', 0),
+                                              quote_peer=-uid if ctx.get('search_memory') else None, since=ctx.get('search_since',0))
             return result
         if ctx.get('channel') and action not in ('telegram_draft', 'telegram_send'):
             raise ValueError('В канале доступны только чтение и согласованная отправка Telegram.')
@@ -734,9 +736,7 @@ class Runtime:
             if getattr(entity, 'user_id', None) == me.id:
                 return True
         if allow_reply and getattr(event.message, 'reply_to_msg_id', None):
-            replied = await event.get_reply_message()
-            if replied is None:
-                replied = await self.client.get_messages(event.chat_id, ids=event.message.reply_to_msg_id)
+            replied = await tq.resolve(event, self.client)
             return bool(replied and (getattr(replied, 'out', False) or replied.sender_id == me.id))
         return False
 
@@ -848,11 +848,12 @@ class Runtime:
                     prompt = f'[Current message from user (id {uid})]:\n{text}'
                     if speak=='gacrux-poem':
                         prompt += '\n[Poetry delivery: return only the requested verse with line breaks. No preamble, explanations or spoken stage directions.]'
-                    if getattr(event.message, 'reply_to_msg_id', None):
-                        replied = await event.get_reply_message()
-                        if replied and getattr(replied, 'chat_id', None) == event.chat_id:
-                            quoted = message_text(replied)
-                            prompt += '\n\n[Reply target, quoted context]:\n' + quoted[:12000]
+                    quoted_id = None
+                    if tq.parent_id(event.message) or tq.selected(event.message):
+                        replied = await tq.resolve(event)
+                        prompt += tq.block(event.message,event.chat_id,replied)
+                        if replied:
+                            quoted_id = replied.id
                             # Only follow explicit same-peer reply links from our own answer.
                             if direct and replied.out and not attachment_type(event.message) and not attachment_type(replied):
                                 ancestor = replied
@@ -886,7 +887,6 @@ class Runtime:
                         memory, _, since = memory_state
                         dialogue_limit = profile['memoryLimit'] if profile else min(100, memory_window())
                         scoped = uses_group_windows(profile)
-                        quoted_id = event.message.reply_to_msg_id if '[Reply target, quoted context]:' in prompt else None
                         dialogue = await recent_dialogue(self.client, state.db, event.chat_id, event.id,
                             dialogue_limit, since, quote=quoted_id) if memory and not scoped else []
                         history_photos = None
@@ -1018,10 +1018,12 @@ class Runtime:
                         if not text and not attachment_note:
                             return await self.reply(uid,'Пришли сообщение, голосовое или поддерживаемое вложение.')
                         prompt = text + ('\n\n[Вложение: '+attachment_note+']' if attachment_note else '')
-                    if getattr(event.message, 'reply_to_msg_id', None):
-                        replied = await event.get_reply_message()
+                    quoted_id = None
+                    if tq.parent_id(event.message) or tq.selected(event.message):
+                        replied = await tq.resolve(event)
+                        prompt += tq.block(event.message,event.chat_id,replied)
                         if replied:
-                            prompt += '\n\n[Reply target, quoted context]:\n' + message_text(replied)[:12000]
+                            quoted_id = replied.id
                             if getattr(replied, 'chat_id', None) == event.chat_id and (
                                     attachment_type(replied) or is_voice(replied) or (native_video.enabled and native_video_source(replied))):
                                 reply_images, reply_note = await self.attachments(event, uid, message=replied, transcript_db=state.db, native_video=native_video)
@@ -1041,7 +1043,7 @@ class Runtime:
                     profile_args = {'profile': profile} if profile else {}
                     answer,restart = await self.run_agent(uid,prompt,images,
                         telegram_message_id=event.id,
-                        quoted_id=event.message.reply_to_msg_id if '[Reply target, quoted context]:' in prompt else None,
+                        quoted_id=quoted_id,
                         native_audio=native_audio, native_video=native_video, **profile_args)
                     if answer:
                         from reply_delivery import deliver_reply

@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 from voice_history import voice_history_text
+from telegram_quote import history_fields
 
 log = logging.getLogger('nikita')
 MAX_MESSAGES = 500
@@ -50,9 +51,10 @@ async def recent_dialogue(client, db, peer, before, limit, since=0, *, quote=Non
             value = voice_history_text(db, peer, message, value)
             if not value and message.media:
                 value = '[Вложение; содержимое не загружено]'
-            if not value:
+            focus = history_fields(message, peer)
+            if not value and not focus:
                 continue
-            row = {'id': message.id, 'role': role, 'text': value[:24000]}
+            row = {'id': message.id, 'role': role, 'text': value[:24000], **focus}
             if peer < 0 and role == 'user':
                 row['sender_id'] = message.sender_id
             used += len(json.dumps(row, ensure_ascii=False).encode()) + 2

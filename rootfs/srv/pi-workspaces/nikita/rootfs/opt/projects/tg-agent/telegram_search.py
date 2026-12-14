@@ -2,11 +2,12 @@
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import secrets
 import time
-from collections import OrderedDict
-from dataclasses import dataclass
+from collections import Counter, OrderedDict
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -14,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 from telethon import errors, functions, types, utils
 
 from rich_replies import rich_text
+from telegram_quote import history_fields
 
 _HANDLE = re.compile(r'[A-Za-z][A-Za-z0-9_]{3,31}')
 _ID = re.compile(r'[1-9][0-9]{0,17}')
@@ -25,11 +27,51 @@ _PAGE_BYTES = 100_000  # Model/bridge page size, not a limit on the walk or a me
 _TEXT_BYTES = _PAGE_BYTES - 4_000
 _CURSOR_COUNT = 4096  # Replay window for metadata only; no message text is retained.
 _CURSORS = OrderedDict()
+_DEEP_INTERVAL = 1.0  # Pace bulk requests on the existing, shared Telegram connection.
+_MAX_VOCABULARY = 100_000
+_WORD = re.compile(r"[^\W\d_]+(?:[-’'][^\W\d_]+)*")
+_LINK = re.compile(r'(?i)\b(?:https?://|www\.|t\.me/)\S+')
+log = logging.getLogger('nikita')
 
 
 class PagePause(Exception):
     def __init__(self, reason, retry_after=None):
         self.reason, self.retry_after = reason, retry_after
+
+
+@dataclass
+class WordRanking:
+    """One current-turn aggregate, never a message store or a global cursor payload."""
+    top: int
+    counts: Counter = field(default_factory=Counter)
+    text_messages: int = 0
+    forwards_excluded: int = 0
+    long_words_skipped: int = 0
+
+    def add(self, text, forwarded):
+        if forwarded:
+            self.forwards_excluded += 1
+            return
+        if not text.strip():
+            return
+        # Commit a whole message or none of it. Do not silently drop rare words
+        # or merge page-local top lists (their winners need not be global winners).
+        words = Counter(_WORD.findall(_LINK.sub(' ', text).casefold()))
+        oversized = [word for word in words if len(word) > 64]
+        long_words = sum(words.pop(word) for word in oversized)
+        space = _MAX_VOCABULARY - len(self.counts)
+        if len(words) > space and sum(w not in self.counts for w in words) > space:
+            raise PagePause('vocabulary_budget')
+        self.counts.update(words)
+        self.text_messages += 1
+        self.long_words_skipped += long_words
+
+    def report(self):
+        return {'top_words':[{'word':w,'count':n} for w,n in self.counts.most_common(self.top)],
+                'text_messages':self.text_messages, 'word_count':self.counts.total(),
+                'distinct_words':len(self.counts), 'forwards_excluded':self.forwards_excluded,
+                'long_words_skipped':self.long_words_skipped,
+                'method':'Cumulative word forms, casefolded, including stopwords; no URLs, reply metadata, incomplete previews or words over 64 letters. Author samples omit forwarded text.'}
 
 
 def date_bound(value):
@@ -207,6 +249,8 @@ class TelegramReader:
         self.origin = audience.peer
         self._joined = None
         self._aliases = {}
+        self._word_checkpoint = None  # Only the last unfinished ranking, scoped to this request's reader.
+        self._next_bulk_rpc = 0.0
         self.confidential = False
 
     async def joined(self):
@@ -396,7 +440,13 @@ class TelegramReader:
 
     async def run(self, params, *, current_id, memory, since, state=None):
         try:
-            return await ResearchPage(self, current_id, memory, since, state).run(params)
+            result = await ResearchPage(self, current_id, memory, since, state).run(params)
+            if current_id and ('target' in result or result.get('returned_total', 0) >= 100):
+                log.info('Telegram history chat=%s source_id=%s op=%s filtered=%s ranking=%s target=%s returned=%s scanned=%s stop=%s',
+                         self.origin, current_id, params['operation'], bool(result.get('author_filter')),
+                         'top_words' in result, result.get('target'), result['returned_total'],
+                         result['scanned_total'], result['stop_reason'])
+            return result
         except PagePause as exc:
             op = params.get('operation')
             key = 'matches' if op=='search' else 'subscriptions' if op=='list' else 'messages'
@@ -408,7 +458,7 @@ class TelegramReader:
 
 
 class ResearchPage:
-    """One bot call. Checkpoints contain routing/progress metadata, never messages."""
+    """One bot call. Shared checkpoints contain only routing/progress metadata."""
 
     def __init__(self, reader, current_id, memory, since, state):
         self.reader, self.client, self.state = reader, reader.client, state
@@ -417,12 +467,22 @@ class ResearchPage:
 
     def checkpoint(self, spec):
         key = secrets.token_urlsafe(24)
+        if 'ranking' in spec:
+            self.reader._word_checkpoint = (key, spec.copy())
+            return key
         _CURSORS[key] = (self.reader.audience, spec.copy())
         if len(_CURSORS) > _CURSOR_COUNT:
             _CURSORS.popitem(last=False)
         return key
 
     def resume(self, key):
+        pending = self.reader._word_checkpoint
+        if pending and key == pending[0] and pending[1]['watermark'] + 1 == self.current_id:
+            # Keep the previous checkpoint intact until progress is confirmed.
+            spec = pending[1].copy()
+            ranking = spec['ranking']
+            spec['ranking'] = replace(ranking, counts=ranking.counts.copy())
+            return spec
         item = _CURSORS.get(key) if isinstance(key, str) else None
         if not item or item[0] != self.reader.audience:
             raise ValueError('Курсор недоступен в этом разговоре или утрачен при перезапуске. Начни новый проход от известной границы.')
@@ -475,12 +535,28 @@ class ResearchPage:
             text += '\n[Telegram-статья] ' + json.dumps(rich.to_dict(), ensure_ascii=False, default=str)
         return text, missing, searchable
 
+    def focus_fields(self, entity, msg, parent=None):
+        # Never expand a message-only approval to include material from another source.
+        pid = msg.chat_id
+        if pid == self.reader.origin:
+            if not self.memory or msg.date.timestamp()*1000 < self.since:
+                return {}
+        elif not public(entity):
+            return {}
+        if getattr(entity,'noforwards',False):
+            return {}
+        return history_fields(msg,pid,parent)
+
     def row(self, entity, msg, text, missing=None, offset=0, cap=_TEXT_BYTES, *, scope=None):
         pid = msg.chat_id
         parent_peer, parent, root = reply_ref(msg)
         item = {'id':msg.id, 'peer_id':str(pid), 'date':msg.date.isoformat(),
                 'sender_id':msg.sender_id, 'reply_to':parent,
                 'url':None if type(entity) is int else message_url(entity,msg.id)}
+        focus = self.focus_fields(entity,msg)
+        if focus:
+            item.update(focus)
+            cap = max(512, cap-json_bytes(focus))
         if sender := getattr(msg,'sender',None):
             item['sender'] = utils.get_display_name(sender)
         else:
@@ -592,6 +668,11 @@ class ResearchPage:
             request = functions.messages.GetRepliesRequest(peer,spec['root'],offset,None,add,size,0,0,0)
         else:
             request = functions.messages.GetHistoryRequest(peer,offset,None,add,size,0,0,0)
+        if 'target' in spec:
+            delay = self.reader._next_bulk_rpc - time.monotonic()
+            if delay > 0:
+                await self.timed(asyncio.sleep, delay)
+            self.reader._next_bulk_rpc = time.monotonic() + _DEEP_INTERVAL
         response = await self.rpc(request)
         entities = {utils.get_peer_id(e):e for e in (*getattr(response,'users',()),*getattr(response,'chats',()))}
         rows = {}
@@ -649,14 +730,18 @@ class ResearchPage:
             text, reason, _ = await self.body(entity,other)
             if source is not None:
                 self.reader.protect_result(source,(other,))
-            item['reply_parent' if parent else 'account_reply'] = self.row(entity,other,text,reason,cap=3000,scope=spec)
+            related = self.row(entity,other,text,reason,cap=3000,scope=spec)
+            if parent and 'quote' in item:
+                item.pop('quote')
+                item.update(self.focus_fields(entity,msg,other))
+            item['reply_parent' if parent else 'account_reply'] = related
             return
 
     def result(self, spec, entity, rows, scanned, uncertain, why, retry=None):
         op = spec['op']
         done = why in ('source_end','range_end','chain_end')
-        no_progress = why in ('unavailable_parent','external_parent','invalid_reply_order')
-        cursor = None if done or no_progress else self.checkpoint(spec)
+        terminal = why in ('unavailable_parent','external_parent','invalid_reply_order','vocabulary_budget','target_reached')
+        cursor = None if done or terminal else self.checkpoint(spec)
         rowkey = 'matches' if op == 'search' else 'messages'
         result = {rowkey:rows,'page_count':len(rows),'scanned':scanned,'scanned_total':spec.get('scanned',0),
                   'returned_total':spec.get('returned',0),'unverified_total':spec.get('uncertain',0),
@@ -677,12 +762,25 @@ class ResearchPage:
                 not spec.get('ascending') and spec.get('position') == min(r['id'] for r in rows) else None)
         if uncertain:
             result['unverified'] = uncertain
+        if 'target' in spec:
+            result.update(target=spec['target'], target_reached=why=='target_reached',
+                          remaining=spec['target']-spec['returned'])
+        if cursor and why in ('page_limit','response_budget','time_budget') and scanned:
+            result['continue_with'] = {'operation':op,'page_cursor':cursor}
         return result
 
     async def walk(self, spec, entity, limit, from_id=None):
         pid = spec['peer']
         source = None if type(entity) is int else entity
         rows, scanned, uncertain, size, retry = [], 0, 0, 0, None
+        deep = 'target' in spec
+        ranking = spec.get('ranking')
+        matched = 0
+        if deep:
+            limit = spec['target'] - spec.get('returned', 0)
+        # A rare author may have one match left among thousands of candidates.
+        scan_full_batches = deep and spec['coverage'] == 'visible_history' and any(
+            spec.get(key) for key in ('author_id', 'signature', 'query'))
         why = 'page_limit'
         if source is None:
             self.reader.confidential = True
@@ -701,14 +799,15 @@ class ResearchPage:
                 spec.update(anchored=True,fence=fence,floor=floor,
                     position=floor if spec['ascending'] else min(fence+1,spec.get('offset_id') or fence+1))
             memo = {spec['root']:True} if spec.get('root') else {}
-            while len(rows) < limit:
+            while matched < limit:
                 asc, pos = spec['ascending'], spec['position']
                 floor, fence = spec['floor'], spec['fence']
                 if floor >= fence or (asc and pos >= fence) or (not asc and pos <= floor+1):
                     why = 'range_end'
                     break
                 try:
-                    raw = await self.chunk(peer,spec,min(100,max(8,limit-len(rows))),from_id)
+                    batch = 100 if scan_full_batches else min(100, max(8, limit-matched))
+                    raw = await self.chunk(peer,spec,batch,from_id)
                 except (errors.PeerIdInvalidError,errors.MsgIdInvalidError,errors.ChatAdminRequiredError):
                     if not spec.get('root') or spec['coverage'] != 'telegram_thread' or spec.get('scanned') or scanned:
                         raise
@@ -728,6 +827,7 @@ class ResearchPage:
                         break
                     msg, item, unknown = raw[mid], None, False
                     if (not isinstance(msg,types.MessageEmpty) and self.reader.eligible(msg,pid,source)
+                        and not (deep and getattr(msg,'action',None))
                         and (not spec.get('start') or msg.date >= spec['start'])
                         and (not spec.get('end') or msg.date < spec['end'])
                         and (not spec.get('own_search') or msg.date.timestamp()*1000 >= spec['since'])
@@ -739,25 +839,51 @@ class ResearchPage:
                             show, unknown = belongs is True, belongs is None
                         if show:
                             text, missing, searchable = await self.body(entity,msg)
+                            quote_hit = False
                             if spec.get('literal') and spec.get('query'):
-                                show = spec['query'].casefold() in searchable.casefold()
+                                term = spec['query'].casefold()
+                                show = term in searchable.casefold()
+                                if not show and ranking is None:
+                                    fragment = self.focus_fields(entity,msg).get('quote',{}).get('text')
+                                    show = quote_hit = bool(fragment and term in fragment.casefold())
                             unknown = missing is not None
-                            if show:
+                            if show and ranking is not None:
+                                if source is not None:
+                                    self.reader.protect_result(source,(msg,))
+                                if not missing:
+                                    ranking.add(searchable, spec.get('author_filter') and getattr(msg,'fwd_from',None))
+                                matched += 1
+                            elif show:
                                 item = self.row(entity,msg,text,missing,scope=spec)
+                                if deep and item['text_complete']:
+                                    # A complete text needs no fragment offsets.
+                                    item.pop('text_range')
+                                    item.pop('text_length')
+                                if quote_hit:
+                                    item['matched_in'] = 'quote_not_author_text'
                                 if source is not None:
                                     self.reader.protect_result(source,(msg,))
                                 if spec.get('related') and len(rows) < 4:
                                     await self.related(entity,spec,msg,item)
+                                if quote_hit and 'quote' not in item:
+                                    spec['position'] = mid
+                                    scanned += 1
+                                    continue
                                 weight = json_bytes(item) + 2
+                                if weight > _PAGE_BYTES:
+                                    item.pop('reply_parent',None);item.pop('account_reply',None)
+                                    item['related_status'] = 'response_budget'
+                                    weight = json_bytes(item) + 2
                                 if rows and size + weight > _PAGE_BYTES:
                                     why, stop = 'response_budget', True
                                     break  # Do not advance past the undelivered row.
                                 rows.append(item)
+                                matched += 1
                                 size += weight
                     spec['position'] = mid
                     scanned += 1
                     uncertain += unknown
-                    if len(rows) == limit:
+                    if matched == limit:
                         stop = True
                         break
                 if stop:
@@ -765,12 +891,20 @@ class ResearchPage:
         except PagePause as exc:
             why, retry = exc.reason, exc.retry_after
         spec['scanned'] = spec.get('scanned',0) + scanned
-        spec['returned'] = spec.get('returned',0) + len(rows)
+        spec['returned'] = spec.get('returned',0) + matched
         spec['uncertain'] = spec.get('uncertain',0) + uncertain
+        if deep and matched == limit:
+            why = 'target_reached'
         # Preserve chronological display within a history page; cursor is independent of display order.
         if spec['op'] != 'search' and not spec['ascending']:
             rows.reverse()
-        return self.result(spec,entity,rows,scanned,uncertain,why,retry)
+        result = self.result(spec,entity,rows,scanned,uncertain,why,retry)
+        if ranking is not None:
+            result.pop('matches')
+            result.update(ranking.report(), page_count=matched)
+            if not result['next_page_cursor']:
+                self.reader._word_checkpoint = None
+        return result
 
     async def parents(self, spec, entity, limit):
         rows, size, why, retry = [], 0, 'page_limit', None
@@ -821,6 +955,8 @@ class ResearchPage:
         return from_id if use_native else None
 
     async def start_search(self, spec, p, entity):
+        if 'target' in spec and (spec['peer'] != self.reader.origin or type(self.current_id) is not int or self.current_id < 1):
+            raise ValueError('Большая выборка доступна только в текущем разговоре.')
         if spec['peer'] == self.reader.origin:
             if not self.memory:
                 raise ValueError('Поиск в текущей истории отключён настройкой памяти.')
@@ -897,7 +1033,7 @@ class ResearchPage:
         op = p.get('operation')
         limit = p.get('limit',8 if op=='search' else 15)
         if type(limit) is not int or not 1 <= limit <= 100:
-            raise ValueError('Размер страницы limit должен быть от 1 до 100.')
+            raise ValueError('limit — размер одной страницы (1–100). Для большой выборки в этом чате используй operation=search и target, например 1000.')
         if 'page_cursor' in p:
             if set(p)-{'operation','page_cursor','limit'}:
                 raise ValueError('При продолжении передай только operation, page_cursor и при необходимости limit.')
@@ -944,7 +1080,7 @@ class ResearchPage:
                 raise ValueError('Для списка подписок нужны только operation=list и cursor.')
             return await self.subscription_list({'op':'list_sources'},cursor)
         common = {'operation','source','limit','date_from','date_to','earliest'}
-        allowed = {'read':common|{'offset_id'},'search':common|{'query','author','cursor','related','query_mode'},
+        allowed = {'read':common|{'offset_id'},'search':common|{'query','author','cursor','related','query_mode','target','top_words'},
                    'thread':common,'parents':{'operation','source','limit'}}
         if op not in allowed or set(p)-allowed[op]:
             raise ValueError('Укажи operation=list, read, search, thread или parents с параметрами этой операции.')
@@ -958,8 +1094,20 @@ class ResearchPage:
         spec = {'op':op,'start':start,'end':end,'ascending':asc,'offset_id':offset,'coverage':'visible_history'}
         if op == 'search':
             raw, author, mode = p.get('query'),p.get('author'),p.get('query_mode','native')
-            if (raw is None and author is None) or (raw is not None and (not isinstance(raw,str) or not 2 <= len(raw.strip()) <= 120)) or mode not in ('native','literal'):
-                raise ValueError('Укажи текст поиска (2–120 символов), автора или оба параметра; query_mode=native или literal.')
+            if 'target' in p or 'top_words' in p:
+                if source is not None or related or cursor:
+                    raise ValueError('Для target и top_words нужен текущий чат: не передавай source, related или cursor.')
+                target = p.get('target',1000)
+                if type(target) is not int or not 1 <= target <= _MAX_ID:
+                    raise ValueError('target — положительное целое число сообщений.')
+                spec['target'] = target
+                if 'top_words' in p:
+                    top = p['top_words']
+                    if type(top) is not int or not 1 <= top <= 100:
+                        raise ValueError('top_words — число позиций в рейтинге от 1 до 100.')
+                    spec['ranking'] = WordRanking(top)
+            if (raw is None and author is None and 'target' not in spec) or (raw is not None and (not isinstance(raw,str) or not 2 <= len(raw.strip()) <= 120)) or mode not in ('native','literal'):
+                raise ValueError('Укажи текст поиска (2–120 символов), автора или target для выборки из текущего чата; query_mode=native или literal.')
             spec.update(query=raw.strip() if raw else None,literal=mode=='literal',related=related)
             if source == 'subscriptions':
                 return await self.subscriptions(spec,p,cursor)

@@ -3,9 +3,9 @@ import { Type } from 'typebox';
 import { createHash, randomBytes } from 'node:crypto';
 import { createConnection } from 'node:net';
 
-// Only the broker-authorized CurveLab workspace gets an hour per turn.
+// The broker assigns the Light Con role per Telegram turn, independently of browser access.
 const TURN_TIME = 30 * 60_000;
-const CURVELAB_TURN_TIME = 60 * 60_000;
+const EXTENDED_TURN_TIME = 60 * 60_000;
 export const ARTIFACT_BYTES = 16 * 1024 * 1024;
 const steps = Type.Array(Type.Union([
   Type.Object({click: Type.String({minLength:1,maxLength:240})}, {additionalProperties:false}),
@@ -19,7 +19,8 @@ const exact = {additionalProperties:false};
 type Target = 'public' | 'workspace' | 'published' | 'chat';
 type Call = (input: any, signal?: AbortSignal) => Promise<any>;
 
-export function protectTurn(pi: ExtensionAPI, onReset: () => void = () => {}, turnTime = TURN_TIME) {
+export function protectTurn(pi: ExtensionAPI, onReset: () => void = () => {},
+  turnTime = process.env.NIKITA_ROLE === 'lightcone' ? EXTENDED_TURN_TIME : TURN_TIME) {
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let prior = '', output = '', active = '', priorRepeated = false;
   const reset = () => { clearTimeout(timeout); onReset(); prior = output = active = ''; priorRepeated = false; };
@@ -82,7 +83,7 @@ export function publicBrowser(socket: string, input: any, signal?: AbortSignal):
 export function registerBrowser(pi: ExtensionAPI, targets: Target[], invoke: Call, hosted = false) {
   const artifacts = new Map<string,any>();
   let bytes = 0;
-  protectTurn(pi, () => { artifacts.clear(); bytes = 0; }, targets.includes('workspace') ? CURVELAB_TURN_TIME : TURN_TIME);
+  protectTurn(pi, () => { artifacts.clear(); bytes = 0; }, targets.includes('workspace') ? EXTENDED_TURN_TIME : undefined);
   const privateTargets = targets.filter(t => t !== 'public');
   // Providers require an object at the root of a tool schema, not a union of objects.
   const params = Type.Object({operation:Type.Union([Type.Literal('read'),Type.Literal('evaluate'),Type.Literal('screenshot')]),

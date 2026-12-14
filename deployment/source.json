@@ -561,6 +561,91 @@
       "sha256": "2311648f6fb539d303369b5893d177a7cbabcb16b5ad3a074f0939679ac19151",
       "source": "adapted"
     },
+    "opt/nikita-alexandria/catalog.py": {
+      "mode": "0640",
+      "sha256": "bd2e8428148c0a80bdf1add2dffe42a8d517332644aa6a58ad4bbede9b8fa8c8",
+      "source": "exact"
+    },
+    "opt/nikita-alexandria/group_catalog.py": {
+      "mode": "0640",
+      "sha256": "e80158905b639d71da1d6b8856ed3435f9c8712441f46101d678693773a8d10f",
+      "source": "adapted"
+    },
+    "opt/nikita-alexandria/library.py": {
+      "mode": "0640",
+      "sha256": "05f83236348729e8b79903b8ae0b45ac626bcf245ddd9b3df528e0486364b127",
+      "source": "exact"
+    },
+    "opt/nikita-alexandria/meridian.py": {
+      "mode": "0640",
+      "sha256": "f27241763fbd4abd6117784168c96117e0a76d53744c267f9b0f468fcfaf7da8",
+      "source": "exact"
+    },
+    "opt/nikita-alexandria/room_features.py": {
+      "mode": "0640",
+      "sha256": "3d521bb77cabeb1e4c082c528d6eaf1453a019faae9add60d14d1ac7871add9f",
+      "source": "adapted"
+    },
+    "opt/nikita-alexandria/room_import.py": {
+      "mode": "0640",
+      "sha256": "b2c233329f66a20a92807e7cf1232c9c1a48eabba3d7b224e65d9c0bce95d311",
+      "source": "adapted"
+    },
+    "opt/nikita-alexandria/room_index.py": {
+      "mode": "0640",
+      "sha256": "e8c58468fe7e289890daffb9d14497c047cb36cb92c94b818ff93f4fdf96f15b",
+      "source": "adapted"
+    },
+    "opt/nikita-alexandria/room_research.py": {
+      "mode": "0640",
+      "sha256": "649053f1d760266e92d4444a31ad561c1cb9c4164cc127d2d769b40255a706d8",
+      "source": "exact"
+    },
+    "opt/nikita-alexandria/room_studies.py": {
+      "mode": "0640",
+      "sha256": "acf9aee99cb3d5491b7509e2484647e05352582975fc932fd6b3cbfba7952802",
+      "source": "exact"
+    },
+    "opt/nikita-alexandria/room_updates.py": {
+      "mode": "0640",
+      "sha256": "fe2f2abcc6e66bd19d150fb1fe0370bea54103a1c50b590b7d91a7be7c58b4aa",
+      "source": "exact"
+    },
+    "opt/nikita-alexandria/schema.sql": {
+      "mode": "0640",
+      "sha256": "8f33d6cc224849eda27859d405cae8faa1d1d81e0da5c26566fd4a6b38cdb46b",
+      "source": "exact"
+    },
+    "opt/nikita-alexandria/source.py": {
+      "mode": "0640",
+      "sha256": "87f5e5cf332be556352265bc8347e6241e72451061944be22ed626cbc70a9abc",
+      "source": "exact"
+    },
+    "opt/nikita-alexandria/storage.py": {
+      "mode": "0640",
+      "sha256": "9e16cf4c43cbbd4e937aea2aab9c76800db2cb4759ce2dd9be85abd6cc5052ea",
+      "source": "exact"
+    },
+    "opt/nikita-alexandria/sync.py": {
+      "mode": "0640",
+      "sha256": "f3fe6a973a889f2f5363007744a0c3299dddb8deb69d39b12008d8b2415a7c98",
+      "source": "exact"
+    },
+    "opt/nikita-alexandria/synthetic.py": {
+      "mode": "0640",
+      "sha256": "7b25f4c8ca90671e1c79805376365ffd08303deb163c5a1cce4a5537381c0497",
+      "source": "exact"
+    },
+    "opt/nikita-alexandria/tool.json": {
+      "mode": "0640",
+      "sha256": "1426b20697bc2cbf37a4f66228eb20c79b469403d53592c3a105fb8043c56721",
+      "source": "exact"
+    },
+    "opt/nikita-alexandria/worker.py": {
+      "mode": "0640",
+      "sha256": "3c70d60e83dc1be16dd4462b1c835d710a98d4b37947e4878e8d72950e9db32d",
+      "source": "adapted"
+    },
     "opt/nikita-circle-reserve/circle_match.py": {
       "mode": "0644",
       "sha256": "3fa25a110ab6a3d7529af662cd839731f9cc47d31f7ce311ec80ff6345499ae1",
@@ -1683,18 +1768,23 @@
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/agent_runtime.py": {
       "mode": "0600",
-      "sha256": "19e90c06839914205bad9d7abb2317f91b3cbbe80515dcb48ffe90daffc0b8d0",
+      "sha256": "4dfd480885f798937e6b78ffa9ce4166038f5942d0cbb6387bcef4153b2a1b0a",
       "source": "adapted"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/agent_server.py": {
       "mode": "0600",
-      "sha256": "ae11f38845969a19ecf6f1f2414ea882b9c50b57579fc48210ae487e78207fbf",
+      "sha256": "5158c9ef02be236d03073b78bc82ee38d2a57a8597bba226ec94c9727353d5a5",
       "source": "adapted"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/agent_tools.ts": {
       "mode": "0600",
-      "sha256": "4c1a0c954d8061224ee69a5da897832b34a8ed0b99dc3d3f4ac3e5c2f4da8f5b",
+      "sha256": "59d35eac861284b0253c710dcbd008c3b4619cf19e2b2351136273930afb5a0f",
       "source": "adapted"
+    },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/alexandria_turn.py": {
+      "mode": "0600",
+      "sha256": "68cdc20784b965a0e42967c52fa4ad0d9ef7293049539b8648b958b15ff38e58",
+      "source": "exact"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/approval_state.py": {
       "mode": "0600",
@@ -1741,6 +1831,11 @@
       "sha256": "68636051b72d6381e02ec23d64d0587c38d2b2943c466a6bf34cfe23282040cb",
       "source": "exact"
     },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/document_reader.py": {
+      "mode": "0600",
+      "sha256": "ba4dabf3b1eb965036e9f64b81a50f497bd7d9f933657934cb90f019a0edfdc0",
+      "source": "exact"
+    },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/group_photos.py": {
       "mode": "0600",
       "sha256": "5f04aa6b5706b118c6b37a8258e784106aa2bcebff57d70ed9cae5228a60097b",
@@ -1758,7 +1853,7 @@
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/lightcone_context.py": {
       "mode": "0600",
-      "sha256": "84b387c109ccabdc89b29838965e8f64a7cad78abdb9c69b1076adae9f36782e",
+      "sha256": "0ca0a85af73c1c4be21fff37b2528001b919555c98854580ce12b7f12bb41a72",
       "source": "adapted"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/mathrender/package-lock.json": {
@@ -1816,9 +1911,14 @@
       "sha256": "80df473b8133f0aec4cbc51ce60d320d01ce07ec18ff3499481bc7d4802c94dd",
       "source": "exact"
     },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/owner_control.py": {
+      "mode": "0600",
+      "sha256": "582e9e9ced32a63941c5b2988e75e7490e713e45a0a6aa4e9fd8341e8df6f347",
+      "source": "exact"
+    },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/participant_memory.py": {
       "mode": "0644",
-      "sha256": "6ee420f94ae2d13b7f84616439ac99f6b0714667388e64a2b6a9e1eefc134406",
+      "sha256": "0027ef0ea8b8cd7612f8c9084f8155e035b0d645e5d4ea3024ccd933d3c3ffbc",
       "source": "exact"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/piweb_recall.py": {
@@ -1876,9 +1976,24 @@
       "sha256": "2ad7f82955810f506bea588497f08bd9b652d99844fc68331dd5c79129da9e09",
       "source": "exact"
     },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/room_navigation.py": {
+      "mode": "0600",
+      "sha256": "a616a86513f26eedfa84814acfe5f50f811281a53679de011d1b0c028ceabc68",
+      "source": "exact"
+    },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/room_queries.py": {
+      "mode": "0600",
+      "sha256": "fe34575de1b9bcf49a7af7908247bfb05405a5a48cdf4874c5d5c8bf07fd39fb",
+      "source": "exact"
+    },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/room_rich_pins.py": {
       "mode": "0644",
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "source": "exact"
+    },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/room_sync.py": {
+      "mode": "0600",
+      "sha256": "9b356308ede71a0b533c6b5229890b6277c3b0ddc4699578bfcb979326abde56",
       "source": "exact"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/send_art.py": {
@@ -1918,12 +2033,17 @@
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/telegram_search.py": {
       "mode": "0600",
-      "sha256": "235fa5e2a824c6be38f333a2097d5504378c22682aa3c038a5f5ef8ce4c3020d",
+      "sha256": "5cb0c5128d4264ec075bec2ad4d9b6007249067bedda5779c4f7d63cf94bab7e",
       "source": "exact"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/telegraph_publish.py": {
       "mode": "0600",
       "sha256": "631456c990c2bc24f4a714ca68b8fb362a79a29564ba5bd19a601b5b869e7e3c",
+      "source": "exact"
+    },
+    "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/text_extract.py": {
+      "mode": "0600",
+      "sha256": "893a4b43e6058514b30529335cc27e2ff9b634f2a300ac1819095766d1191635",
       "source": "exact"
     },
     "srv/pi-workspaces/nikita/rootfs/opt/projects/tg-agent/tool_policy.py": {
@@ -2093,12 +2213,12 @@
     },
     "usr/local/lib/pi-telegram/engine/agent_runtime.py": {
       "mode": "0644",
-      "sha256": "b3a28f9039224f1cf9f5f3f1cd010a91211a1204143c68a2175ba4604615f5d9",
+      "sha256": "4195b531dc9b96b6171196a3e4d80a4a81c9402c703adf3b1bf78e0a9b3d20ca",
       "source": "adapted"
     },
     "usr/local/lib/pi-telegram/engine/agent_server.py": {
       "mode": "0644",
-      "sha256": "8520a00330635402aa74f92f54a0d165eab5ffa36552dcfbb8c966ee351eec2f",
+      "sha256": "14a126ecdd03a542bcdba90793ec874b8388278c57850cb304fc66cc60257f8c",
       "source": "adapted"
     },
     "usr/local/lib/pi-telegram/engine/agent_tools.ts": {
@@ -2158,7 +2278,7 @@
     },
     "usr/local/lib/pi-telegram/engine/lightcone_context.py": {
       "mode": "0644",
-      "sha256": "84b387c109ccabdc89b29838965e8f64a7cad78abdb9c69b1076adae9f36782e",
+      "sha256": "0ca0a85af73c1c4be21fff37b2528001b919555c98854580ce12b7f12bb41a72",
       "source": "adapted"
     },
     "usr/local/lib/pi-telegram/engine/mathrender/package-lock.json": {
@@ -2213,12 +2333,12 @@
     },
     "usr/local/lib/pi-telegram/engine/participant_memory.py": {
       "mode": "0644",
-      "sha256": "6ee420f94ae2d13b7f84616439ac99f6b0714667388e64a2b6a9e1eefc134406",
+      "sha256": "0027ef0ea8b8cd7612f8c9084f8155e035b0d645e5d4ea3024ccd933d3c3ffbc",
       "source": "exact"
     },
     "usr/local/lib/pi-telegram/engine/piweb_recall.py": {
       "mode": "0644",
-      "sha256": "6a04e3e9b73a0d7bb12e3c7ac9638366ca2bd1cff6043f4fb8b205b9e6575443",
+      "sha256": "605a83523c90d6824994d524cb45babea1d79c2483722c8fadaf2c856c801186",
       "source": "adapted"
     },
     "usr/local/lib/pi-telegram/engine/public_site.py": {
@@ -2263,7 +2383,7 @@
     },
     "usr/local/lib/pi-telegram/engine/telegram_search.py": {
       "mode": "0644",
-      "sha256": "b2cad866e0ea4a5cce3a12204b6b425a8a9a67a3f0a82489c8ff19e4ec708109",
+      "sha256": "7b3420468817eb115c7ee6b9a997bedfa53609b1f86698a71b39d044059bba16",
       "source": "exact"
     },
     "usr/local/lib/pi-telegram/engine/telegraph_publish.py": {
@@ -2338,7 +2458,12 @@
     },
     "usr/local/lib/pi-telegram/telegram_context.py": {
       "mode": "0644",
-      "sha256": "b3a14d2220c8af1083a109ab200bb4bd8db98dd93158ec4eea3c91ed63a2b962",
+      "sha256": "088fbe459690c06085da83726534b835f9cec6953d75143eefb17a9d576f8a1f",
+      "source": "exact"
+    },
+    "usr/local/lib/pi-telegram/telegram_quote.py": {
+      "mode": "0644",
+      "sha256": "0cfba2b5aa11130e84b8a0ab736a7fa116f79f4eb3f1663d1521ad52a8810b35",
       "source": "exact"
     },
     "usr/local/lib/pi-telegram/voice-trace.ts": {
@@ -2358,7 +2483,7 @@
     },
     "usr/local/lib/pi-tools/browser.ts": {
       "mode": "0644",
-      "sha256": "b523105c9b1c04bd2d05007473faaf08e3a3a0db7f4aed7ce7840988894b5976",
+      "sha256": "5a5d7317c0fe77a76a400847703d4693fa83ec42237c3d653706ec24f3ca12ef",
       "source": "exact"
     },
     "usr/local/lib/pi-tools/host.ts": {
@@ -2378,7 +2503,7 @@
     },
     "usr/local/lib/pi-tools/policy.json": {
       "mode": "0644",
-      "sha256": "3a6f7e3a24ec1997bbb3ee266d40498b6ea60d26bc975014879b5aafecb15773",
+      "sha256": "fed504b4789d27d1e0a4054be38eb828e8d94d2d6c316418dfc5e1809cae5448",
       "source": "exact"
     },
     "usr/local/lib/pi-tools/profile_prompt.py": {
@@ -2698,7 +2823,7 @@
     },
     "var/www/pi-web-card/home.html": {
       "mode": "0644",
-      "sha256": "25a503b4d8152b3f29f862729df73786e398774edc6d20b8d045056bfea038ba",
+      "sha256": "e3385326e25fc1a8feb7b0c27803b9aa03d3eecef4cf6023146c0525bf1bc58a",
       "source": "adapted"
     },
     "var/www/pi-web-card/pi-web-card-c83fed50.png": {

@@ -24,6 +24,12 @@
   "telegram_native": [
     "telegram"
   ],
+  "alexandria_demo": [
+    "librarian"
+  ],
+  "nikita_document": [
+    "telegram_document"
+  ],
   "telegram_reader": [
     "telegram_read",
     "telegram_recall"

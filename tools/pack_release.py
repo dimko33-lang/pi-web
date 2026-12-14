@@ -8,6 +8,7 @@ from install_config import VERSION
 TOP='pi-web-v'+VERSION
 EXTRA=('LICENSE README.md HISTORY.md deployment/source.json deployment/reference-defaults.json deployment/bindings.json deployment/binaries.json deployment/platform.json deployment/dependencies.json deployment/ownership.json tools/prepare.py tools/content_boundary.py tools/test_projects.py tools/test_web_read.py tools/test_pi_runtime.py tools/check.py tools/panel-smoke.py tools/install_config.py tools/ubuntu_install.py tools/apt_wait.py tools/test_installer.py tools/test_notes.py tools/pack_release.py tools/check_release_preface.py docs/reference-install.md docs/ubuntu-install.md docs/reference-review.md docs/licenses/README.md docs/licenses/dompurify.txt docs/licenses/inter-OFL.txt docs/licenses/katex-MIT.txt docs/licenses/katex-fonts-OFL.txt docs/licenses/marked.txt docs/licenses/pi-MIT.txt docs/licenses/plotly-MIT.txt').split()
 
+EXTRA.extend(('tools/alexandria_runtime.py', 'tools/test_alexandria.py', 'docs/alexandria.md'))
 EXTRA.extend('tools/recovery/'+name for name in ('test_memory.py','test_real.py','test_routes.py','test_panel.mjs','test_web.mjs','test_runner.py','test_exam.py','exam.mjs','run.py'))
 
 def selected(manifest):return sorted(['rootfs/'+n for n in manifest['files']]+EXTRA)

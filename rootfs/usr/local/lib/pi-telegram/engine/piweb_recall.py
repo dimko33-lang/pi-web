@@ -1,6 +1,7 @@
 """Read-only Telegram search on the existing client. Never accept a model-selected chat."""
 import asyncio
 from datetime import timezone
+from telegram_quote import history_fields, local
 
 PI_WEB = -@@PROJECT_PEER@@
 
@@ -16,18 +17,19 @@ async def recall(client, *, chat_id, profile, current_id, query, earliest=False)
     def eligible(msg):
         return msg and msg.chat_id == PI_WEB and msg.id < current_id and msg.date.timestamp() * 1000 >= since
     def excerpt(msg):
-        return {'id': msg.id, 'date': msg.date.astimezone(timezone.utc).isoformat(), 'text': (msg.raw_text or '')[:1400], 'url': f'https://t.me/c/@@PROJECT_PEER_SHORT@@/{msg.id}'}
+        return {'id': msg.id, 'date': msg.date.astimezone(timezone.utc).isoformat(), 'text': (msg.raw_text or '')[:1400], 'url': f'https://t.me/c/@@PROJECT_PEER_SHORT@@/{msg.id}',
+                **history_fields(msg, PI_WEB)}
     async def search():
         results = []
         seen = set()
         def add(parent, answer):
-            if answer.id not in seen and not parent.out and answer.out and answer.reply_to_msg_id == parent.id:
+            if answer.id not in seen and not parent.out and answer.out and local(answer,PI_WEB) and answer.reply_to_msg_id == parent.id:
                 results.append({'request': excerpt(parent), 'answer': excerpt(answer)})
                 seen.add(answer.id)
         async for msg in client.iter_messages(PI_WEB, search=query.strip(), max_id=current_id, limit=8, reverse=earliest):
             if not eligible(msg): continue
             # Only return the assistant's replies and the requests it actually answered.
-            if msg.out and msg.reply_to_msg_id:
+            if msg.out and msg.reply_to_msg_id and local(msg,PI_WEB):
                 parent = await client.get_messages(PI_WEB, ids=msg.reply_to_msg_id)
                 if eligible(parent): add(parent, msg)
             elif not msg.out:

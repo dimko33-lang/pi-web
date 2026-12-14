@@ -25,7 +25,14 @@ EXAMPLES.update('public/editor/examples/'+name for name in ('cathedral.json','ca
 def check_public_path(name):
     p=PurePosixPath(name)
     if p.is_absolute() or '..' in p.parts or str(p)!=name:raise ValueError('Invalid public source path')
-    if name.startswith(RUNNER):
+    if name.startswith('opt/nikita-alexandria/'):
+        allowed=name.split('/',2)[2] in {
+            'catalog.py','group_catalog.py','library.py','meridian.py','room_features.py',
+            'room_import.py','room_index.py','room_research.py','room_studies.py',
+            'room_updates.py','schema.sql','source.py','storage.py','sync.py',
+            'synthetic.py','tool.json','worker.py',
+        }
+    elif name.startswith(RUNNER):
         allowed=name[len(RUNNER):] in {'Dockerfile','package.json','package-lock.json'}
     elif name.startswith((EDITOR,RELEASE)):
         allowed=(name[len(EDITOR):] in EDITOR_FILES if name.startswith(EDITOR) else
@@ -37,7 +44,7 @@ def check_public_path(name):
         allowed |= name in {'var/www/pi-web-card/'+n for n in ('home.html','robots.txt','share.html','pi-web-card-v2.png','pi-web-card-c83fed50.png','pi-web-install-graphite.png','pi-web-curl-graphite-v4.png')}
         allowed |= name in {'var/www/nikita-site/'+n for n in ('app.js','style.css','index.html')} or (name.startswith('var/www/nikita-site/vendor/') and p.suffix in ('.js','.css','.woff2') and not any(s.startswith('.') for s in p.parts))
     else:
-        private={'work','workspaces','release-a','release-b','release-c','data','sessions','users','uploads','backups','code-backups','.snapshots','node_modules','.git','messages','photos','.article-links','__pycache__'}
+        private={'work','workspaces','alexandria-data','alexandria-inbox','release-a','release-b','release-c','data','sessions','users','uploads','backups','code-backups','.snapshots','node_modules','.git','messages','photos','.article-links','__pycache__'}
         allowed=not private.intersection(p.parts) and p.suffix.lower() not in {'.zip','.tar','.gz','.tgz','.db','.session','.sqlite','.sqlite3','.env','.pem','.key','.mp4','.ogg','.jpg','.jpeg','.webp','.ext4'}
         if name.startswith('opt/projects/') or name.startswith(PANEL+'projects/'):allowed=False
         if name.startswith('srv/') and not name.startswith((PANEL,TG,'srv/pi-workspaces/browser/rootfs/opt/site-entry/')):allowed=False

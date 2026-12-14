@@ -1,6 +1,6 @@
-# Установка Pi Web v0.16.2-rc.8 на Ubuntu 24.04
+# Установка Pi Web v0.17.0 «Александрия» на Ubuntu 24.04
 
-Это инструкция для **нового сервера**. [Состав поставки и границы доступа](reference-install.md) · [Файлы релиза](https://github.com/dimko33-lang/pi-web/releases/tag/v0.16.2-rc.8). Для Web достаточно собственного сервера и доступа к провайдеру модели. Аккаунты Telegram, публикация в GitHub и платные мультимедийные сервисы подключаются отдельно.
+Это инструкция для **нового сервера**. [Состав поставки и границы доступа](reference-install.md) · [Файлы релиза](https://github.com/dimko33-lang/pi-web/releases/tag/v0.17.0). Для Web достаточно собственного сервера и доступа к провайдеру модели. Аккаунты Telegram, публикация в GitHub и платные мультимедийные сервисы подключаются отдельно.
 
 ## 1. Подготовьте хост
 
@@ -18,13 +18,13 @@
 curl -fsSL https://dimko33-lang.github.io/pi-web/install.sh | bash -s -- --verify-only
 ```
 
-Для этого выпуска ожидаются `Fetching Pi Web v0.16.2-rc.8`, `550 files, 14 links` и `Pinned archive verified. Nothing installed.` Если загрузчик уже указывает на другую версию, не используйте его для воспроизведения rc.8. Возьмите `pi-web-v0.16.2-rc.8.tar.gz` и файл `.sha256` со страницы именно этого релиза. Не путайте их с автоматически созданными GitHub **Source code**. Проверка двух скачанных файлов в одном каталоге:
+Для этого выпуска ожидаются `Fetching Pi Web v0.17.0`, `575 files, 14 links` и `Pinned archive verified. Nothing installed.` Та же проверка с визитки: `curl -fsSL https://dimko33.xyz/install | bash -s -- --verify-only`. Если загрузчик уже указывает на другую версию, не используйте его для воспроизведения v0.17.0. Возьмите `pi-web-v0.17.0.tar.gz` и файл `.sha256` со страницы именно этого релиза. Не путайте их с автоматически созданными GitHub **Source code**. Проверка двух скачанных файлов в одном каталоге:
 
 ```bash
-sha256sum -c pi-web-v0.16.2-rc.8.tar.gz.sha256
+sha256sum -c pi-web-v0.17.0.tar.gz.sha256
 ```
 
-Сравните также SHA-256 с [описанием именно rc.8](https://github.com/dimko33-lang/pi-web/blob/v0.16.2-rc.8/docs/releases/v0.16.2-rc.8.md). Для установки этого проверенного архива вместо Pages распакуйте его в пустой каталог, перейдите в `pi-web-v0.16.2-rc.8/`, выполните `python3 -EB tools/prepare.py` и затем `sudo env PI_WEB_DOMAIN=example.org python3 -EB tools/ubuntu_install.py` со своими параметрами. Скрипт Pages в самом теге ещё указывает на предыдущий выпуск: загрузчик переключается только после публикации архива.
+Сравните также SHA-256 с [описанием v0.17.0](https://github.com/dimko33-lang/pi-web/blob/v0.17.0/docs/releases/v0.17.0.md). Для установки этого проверенного архива вместо Pages распакуйте его в пустой каталог, перейдите в `pi-web-v0.17.0/`, выполните `python3 -EB tools/prepare.py` и затем `sudo env PI_WEB_DOMAIN=example.org python3 -EB tools/ubuntu_install.py` со своими параметрами. Проверка `--verify-only` не устанавливает внешние зависимости и не запускает службы.
 
 Стандартная установка через GitHub Pages с явным доменом (замените `example.org`):
 
@@ -51,8 +51,8 @@ curl -fsSL https://dimko33-lang.github.io/pi-web/install.sh | sudo env PI_WEB_DO
 Проверки без вывода секретов:
 
 ```bash
-sudo grep -Fx '0.16.2-rc.8' /var/lib/pi-web-installer/version /opt/workspace-branding/installed-release
-sudo test -d /opt/pi-web-release-0.16.2-rc.8
+sudo grep -Fx '0.17.0' /var/lib/pi-web-installer/version /opt/workspace-branding/installed-release
+sudo test -d /opt/pi-web-release-0.17.0
 sudo nginx -t
 systemctl is-active nginx pi-nikita.service curvelab-editor.service nikita-notes.socket
 systemctl --failed --no-pager
@@ -108,6 +108,10 @@ sudo /usr/local/sbin/nikita-telegram-enroll dim
 ```
 
 Регистрацию выполняйте только для нужных клиентов. Пока она идёт, все три Telegram-юнита должны оставаться замаскированными и остановленными. Утилита сверяет личность с ожидаемой, не перезаписывает существующую сессию и **не запускает** воркер. Не переносите один и тот же файл сессии на два сервера. Убедитесь в правильности владельца, адресатов, модели, режима ответов и прав **до** снятия маски и запуска нужного юнита. После проверки для Nikita выполните `sudo systemctl unmask tg-agent.service` и `sudo systemctl enable --now tg-agent.service`. Для зарегистрированного Dim отдельно выполните `sudo systemctl unmask pi-telegram@dim.service` и `sudo systemctl enable --now pi-telegram@dim.service`. Не запускайте второй экземпляр Nikita. Установка не отправляет пробное сообщение.
+
+### Александрия
+
+Если планируете подключить свои групповые индексы, заранее задайте `PROJECT_PEER` и/или `LC_PEER`. Одних привязок недостаточно: без проверенной пары индексов и локальной SHA-256 библиотека не начинает синхронизацию группы. Учебная станция «Меридиан» не требует этих индексов. [Порядок проверки, подготовка источника и ограничения](alexandria.md).
 
 ## 6. Дополнительные сервисы и резервирование
 
