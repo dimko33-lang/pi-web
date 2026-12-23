@@ -2823,7 +2823,7 @@
     },
     "var/www/pi-web-card/home.html": {
       "mode": "0644",
-      "sha256": "e3385326e25fc1a8feb7b0c27803b9aa03d3eecef4cf6023146c0525bf1bc58a",
+      "sha256": "e40d7c60914d02105112fe8557f4ea3841c8d975f484dbb2d4f01f9a090188da",
       "source": "adapted"
     },
     "var/www/pi-web-card/pi-web-card-c83fed50.png": {
